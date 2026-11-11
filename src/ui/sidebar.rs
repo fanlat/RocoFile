@@ -7,6 +7,7 @@ use crate::ui::icons::draw_sidebar_icon;
 pub struct SidebarAction {
     pub navigate_to: Option<PathBuf>,
     pub filter_by_tag: Option<String>,
+    pub move_item: Option<(PathBuf, PathBuf)>,
 }
 
 pub struct TagEditorModal {
@@ -158,6 +159,7 @@ pub fn render_sidebar(
     let mut action = SidebarAction {
         navigate_to: None,
         filter_by_tag: None,
+        move_item: None,
     };
 
     ui.vertical(|ui| {
@@ -194,7 +196,21 @@ pub fn render_sidebar(
 
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::click());
 
-            if is_active {
+            // Drag and drop into favorite folder
+            let is_drag_target = resp.hovered() && egui::DragAndDrop::has_payload_of_type::<PathBuf>(ui.ctx());
+            if is_drag_target && ui.input(|i| i.pointer.any_released()) {
+                if let Some(src) = egui::DragAndDrop::take_payload::<PathBuf>(ui.ctx()) {
+                    let src_path: PathBuf = (*src).clone();
+                    if &src_path != fav {
+                        action.move_item = Some((src_path, fav.clone()));
+                    }
+                }
+            }
+
+            if is_drag_target {
+                ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(50, 180, 100, 70));
+                ui.painter().rect_stroke(rect, 5.0, egui::Stroke::new(2.0, Color32::from_rgb(80, 220, 120)), egui::StrokeKind::Inside);
+            } else if is_active {
                 ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(60, 120, 220, 50));
             } else if resp.hovered() {
                 ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12));

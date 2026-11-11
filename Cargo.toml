@@ -15,3 +15,5 @@ chrono = "0.4"
 zip = { version = "9.5", default-features = false, features = ["deflate"] }
 quick-xml = "0.42"
 tobj = "4.0"
+notify = "8.2.2"
+trash = "5.3.0"

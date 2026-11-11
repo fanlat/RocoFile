@@ -1,5 +1,5 @@
-use std::path::Path;
-use egui::{Color32, Rect, Sense, Stroke, Ui};
+use std::path::{Path, PathBuf};
+use egui::{Color32, DragAndDrop, Rect, Sense, Stroke, Ui};
 use crate::fs::entry::FileItem;
 use crate::fs::tags::TagManager;
 use crate::fs::thumbnails::ThumbnailManager;
@@ -9,6 +9,8 @@ pub struct GridViewAction {
     pub selected: Option<FileItem>,
     pub activated: Option<FileItem>,
     pub right_clicked: Option<FileItem>,
+    pub empty_space_right_clicked: bool,
+    pub move_item: Option<(PathBuf, PathBuf)>,
 }
 
 pub fn render_grid_view(
@@ -23,12 +25,14 @@ pub fn render_grid_view(
         selected: None,
         activated: None,
         right_clicked: None,
+        empty_space_right_clicked: false,
+        move_item: None,
     };
 
     let cell_width = item_size.max(90.0);
     let cell_height = cell_width + 36.0;
 
-    egui::ScrollArea::vertical()
+    let scroll_resp = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let available_width = ui.available_width();
@@ -46,11 +50,40 @@ pub fn render_grid_view(
 
                         let (rect, response) = ui.allocate_exact_size(
                             egui::vec2(cell_width, cell_height),
-                            Sense::click(),
+                            Sense::click_and_drag(),
                         );
 
+                        // Drag & Drop Source
+                        if response.drag_started() {
+                            DragAndDrop::set_payload(ui.ctx(), item.path.clone());
+                        }
+
+                        // Drag & Drop Target (if item is directory)
+                        let is_drag_target = item.is_dir && response.hovered() && DragAndDrop::has_payload_of_type::<PathBuf>(ui.ctx());
+
+                        if is_drag_target && ui.input(|i| i.pointer.any_released()) {
+                            if let Some(src_payload) = DragAndDrop::take_payload::<PathBuf>(ui.ctx()) {
+                                let src_path: PathBuf = (*src_payload).clone();
+                                if src_path != item.path {
+                                    action.move_item = Some((src_path, item.path.clone()));
+                                }
+                            }
+                        }
+
                         // Card background
-                        if is_selected {
+                        if is_drag_target {
+                            ui.painter().rect_filled(
+                                rect,
+                                8.0,
+                                Color32::from_rgba_unmultiplied(50, 180, 100, 70),
+                            );
+                            ui.painter().rect_stroke(
+                                rect,
+                                8.0,
+                                Stroke::new(2.0, Color32::from_rgb(80, 220, 120)),
+                                egui::StrokeKind::Inside,
+                            );
+                        } else if is_selected {
                             ui.painter().rect_filled(
                                 rect,
                                 8.0,
@@ -81,7 +114,6 @@ pub fn render_grid_view(
                         let thumb_tex = thumbnail_manager.get_or_request(item);
 
                         if let Some(tex) = thumb_tex {
-                            // Draw thumbnail with aspect ratio
                             let t_size = tex.size_vec2();
                             let aspect = t_size.x / t_size.y.max(1.0);
 
@@ -171,7 +203,22 @@ pub fn render_grid_view(
                         }
                     }
                 });
+
+            // Allocate remaining vertical space for clicking empty space
+            let avail_h = ui.available_height().max(40.0);
+            let (space_rect, space_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), avail_h), Sense::click());
+            if space_resp.secondary_clicked() {
+                action.empty_space_right_clicked = true;
+            }
+            let _ = space_rect;
         });
+
+    if scroll_resp.inner_rect.contains(ui.input(|i| i.pointer.hover_pos().unwrap_or(egui::pos2(-1.0, -1.0))))
+        && ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Secondary))
+        && action.right_clicked.is_none()
+    {
+        action.empty_space_right_clicked = true;
+    }
 
     action
 }

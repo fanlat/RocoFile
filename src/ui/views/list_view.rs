@@ -1,5 +1,5 @@
-use std::path::Path;
-use egui::{Color32, Rect, Sense, Stroke, Ui};
+use std::path::{Path, PathBuf};
+use egui::{Color32, DragAndDrop, Rect, Sense, Stroke, Ui};
 use crate::fs::entry::FileItem;
 use crate::fs::tags::TagManager;
 use crate::fs::thumbnails::ThumbnailManager;
@@ -9,6 +9,8 @@ pub struct ListViewAction {
     pub selected: Option<FileItem>,
     pub activated: Option<FileItem>,
     pub right_clicked: Option<FileItem>,
+    pub empty_space_right_clicked: bool,
+    pub move_item: Option<(PathBuf, PathBuf)>,
 }
 
 pub fn render_list_view(
@@ -22,9 +24,11 @@ pub fn render_list_view(
         selected: None,
         activated: None,
         right_clicked: None,
+        empty_space_right_clicked: false,
+        move_item: None,
     };
 
-    egui::ScrollArea::vertical()
+    let scroll_resp = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             // Table Header
@@ -55,11 +59,40 @@ pub fn render_list_view(
 
                 let (row_rect, full_row_resp) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), row_height),
-                    Sense::click(),
+                    Sense::click_and_drag(),
                 );
 
-                // Row background (selection or hover)
-                if is_selected {
+                // Drag & Drop Source
+                if full_row_resp.drag_started() {
+                    DragAndDrop::set_payload(ui.ctx(), item.path.clone());
+                }
+
+                // Drag & Drop Target (if item is directory)
+                let is_drag_target = item.is_dir && full_row_resp.hovered() && DragAndDrop::has_payload_of_type::<PathBuf>(ui.ctx());
+
+                if is_drag_target && ui.input(|i| i.pointer.any_released()) {
+                    if let Some(src_payload) = DragAndDrop::take_payload::<PathBuf>(ui.ctx()) {
+                        let src_path: PathBuf = (*src_payload).clone();
+                        if src_path != item.path {
+                            action.move_item = Some((src_path, item.path.clone()));
+                        }
+                    }
+                }
+
+                // Row background (selection, hover, or drag target)
+                if is_drag_target {
+                    ui.painter().rect_filled(
+                        row_rect,
+                        4.0,
+                        Color32::from_rgba_unmultiplied(50, 180, 100, 70),
+                    );
+                    ui.painter().rect_stroke(
+                        row_rect,
+                        4.0,
+                        Stroke::new(2.0, Color32::from_rgb(80, 220, 120)),
+                        egui::StrokeKind::Inside,
+                    );
+                } else if is_selected {
                     ui.painter().rect_filled(
                         row_rect,
                         4.0,
@@ -118,7 +151,6 @@ pub fn render_list_view(
 
                 let name_x = row_rect.left() + 54.0;
                 let col_date_w = 140.0;
-                let _col_size_w = 80.0;
                 let col_type_w = 110.0;
 
                 let display_name = if item.name.len() > 35 {
@@ -181,7 +213,22 @@ pub fn render_list_view(
                     action.right_clicked = Some(item.clone());
                 }
             }
+
+            // Allocate remaining vertical space for clicking empty space
+            let avail_h = ui.available_height().max(40.0);
+            let (space_rect, space_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), avail_h), Sense::click());
+            if space_resp.secondary_clicked() {
+                action.empty_space_right_clicked = true;
+            }
+            let _ = space_rect;
         });
+
+    if scroll_resp.inner_rect.contains(ui.input(|i| i.pointer.hover_pos().unwrap_or(egui::pos2(-1.0, -1.0))))
+        && ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Secondary))
+        && action.right_clicked.is_none()
+    {
+        action.empty_space_right_clicked = true;
+    }
 
     action
 }

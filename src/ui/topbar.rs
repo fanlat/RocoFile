@@ -8,6 +8,7 @@ pub struct TopBarAction {
     pub go_back: bool,
     pub go_forward: bool,
     pub toggle_hidden: bool,
+    pub new_folder: bool,
 }
 
 pub fn render_topbar(
@@ -22,6 +23,7 @@ pub fn render_topbar(
         go_back: false,
         go_forward: false,
         toggle_hidden: false,
+        new_folder: false,
     };
 
     ui.horizontal(|ui| {
@@ -95,6 +97,13 @@ pub fn render_topbar(
             ui.add_space(4.0);
             ui.separator();
             ui.add_space(4.0);
+
+            // New folder button
+            if ui.button(RichText::new("📁+").size(14.0)).on_hover_text("Nueva carpeta (Ctrl+Shift+N)").clicked() {
+                action.new_folder = true;
+            }
+
+            ui.add_space(2.0);
 
             // Hidden files toggle button
             let hidden_type = if config.show_hidden { "hidden_on" } else { "hidden_off" };

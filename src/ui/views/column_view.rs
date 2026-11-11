@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use egui::{Color32, Rect, RichText, Sense, Stroke, Ui};
+use egui::{Color32, DragAndDrop, Rect, RichText, Sense, Stroke, Ui};
 use crate::config::AppConfig;
 use crate::fs::entry::FileItem;
 use crate::fs::scanner::{read_directory, sort_items};
@@ -12,6 +12,8 @@ pub struct ColumnViewAction {
     pub activated: Option<FileItem>,
     pub right_clicked: Option<FileItem>,
     pub request_preview: Option<FileItem>,
+    pub empty_space_right_clicked: Option<PathBuf>,
+    pub move_item: Option<(PathBuf, PathBuf)>,
 }
 
 #[derive(Default)]
@@ -33,8 +35,6 @@ impl ColumnViewState {
         show_hidden: bool,
         config: &AppConfig,
     ) {
-        // When entering a folder or when base directory changes:
-        // Set Column 0 as current_path, and initially show ONLY that column.
         if self.base_dir != current_path || self.columns.is_empty() {
             self.base_dir = current_path.to_path_buf();
             self.columns.clear();
@@ -64,12 +64,13 @@ pub fn render_column_view(
         activated: None,
         right_clicked: None,
         request_preview: None,
+        empty_space_right_clicked: None,
+        move_item: None,
     };
 
     let col_width = 270.0;
     let full_available_height = ui.available_height();
 
-    // Track user clicks to open or close subcolumns
     let mut open_sub_dir: Option<(usize, PathBuf)> = None;
     let mut clear_after_col: Option<usize> = None;
 
@@ -82,12 +83,10 @@ pub fn render_column_view(
                 for col_idx in 0..num_cols {
                     let col_data = &mut state.columns[col_idx];
 
-                    // Draw vertical column container spanning full window height
                     ui.vertical(|ui| {
                         ui.set_width(col_width);
                         ui.set_height(full_available_height);
 
-                        // Column header (folder name)
                         let folder_name = col_data
                             .dir_path
                             .file_name()
@@ -103,9 +102,8 @@ pub fn render_column_view(
                         });
                         ui.separator();
 
-                        // Column list scroll spanning full remaining height
                         let scroll_height = (full_available_height - 44.0).max(100.0);
-                        egui::ScrollArea::vertical()
+                        let scroll_resp = egui::ScrollArea::vertical()
                             .id_salt(format!("col_scroll_{}", col_idx))
                             .auto_shrink([false, false])
                             .max_height(scroll_height)
@@ -117,10 +115,39 @@ pub fn render_column_view(
                                     let row_height = 30.0;
                                     let (rect, resp) = ui.allocate_exact_size(
                                         egui::vec2(col_width - 8.0, row_height),
-                                        Sense::click(),
+                                        Sense::click_and_drag(),
                                     );
 
-                                    if is_selected {
+                                    // Drag & Drop Source
+                                    if resp.drag_started() {
+                                        DragAndDrop::set_payload(ui.ctx(), item.path.clone());
+                                    }
+
+                                    // Drag & Drop Target (if item is directory)
+                                    let is_drag_target = item.is_dir && resp.hovered() && DragAndDrop::has_payload_of_type::<PathBuf>(ui.ctx());
+
+                                    if is_drag_target && ui.input(|i| i.pointer.any_released()) {
+                                        if let Some(src_payload) = DragAndDrop::take_payload::<PathBuf>(ui.ctx()) {
+                                            let src_path: PathBuf = (*src_payload).clone();
+                                            if src_path != item.path {
+                                                action.move_item = Some((src_path, item.path.clone()));
+                                            }
+                                        }
+                                    }
+
+                                    if is_drag_target {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            5.0,
+                                            Color32::from_rgba_unmultiplied(50, 180, 100, 70),
+                                        );
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            5.0,
+                                            Stroke::new(2.0, Color32::from_rgb(80, 220, 120)),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    } else if is_selected {
                                         ui.painter().rect_filled(
                                             rect,
                                             5.0,
@@ -151,7 +178,7 @@ pub fn render_column_view(
                                         x_offset += 2.0;
                                     }
 
-                                    // Icon / Thumbnail (22x22 for high clarity)
+                                    // Icon / Thumbnail
                                     let icon_rect = Rect::from_center_size(
                                         egui::pos2(x_offset + 11.0, rect.center().y),
                                         egui::vec2(22.0, 22.0),
@@ -225,13 +252,27 @@ pub fn render_column_view(
                                         action.right_clicked = Some(item.clone());
                                     }
                                 }
+
+                                // Allocate remaining column space for background right click
+                                let avail_h = ui.available_height().max(40.0);
+                                let (_, space_resp) = ui.allocate_exact_size(egui::vec2(col_width - 8.0, avail_h), Sense::click());
+                                if space_resp.secondary_clicked() {
+                                    action.empty_space_right_clicked = Some(col_data.dir_path.clone());
+                                }
                             });
+
+                        if scroll_resp.inner_rect.contains(ui.input(|i| i.pointer.hover_pos().unwrap_or(egui::pos2(-1.0, -1.0))))
+                            && ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Secondary))
+                            && action.right_clicked.is_none()
+                        {
+                            action.empty_space_right_clicked = Some(col_data.dir_path.clone());
+                        }
                     });
 
                     ui.separator();
                 }
 
-                // If the last column has a selected file (not a folder), show the Preview Column
+                // Preview Column for files
                 if let Some(last_col) = state.columns.last() {
                     if let Some(sel_path) = &last_col.selected_path {
                         if let Some(item) = last_col.items.iter().find(|i| &i.path == sel_path) {
@@ -247,7 +288,6 @@ pub fn render_column_view(
                                         .max_height(full_available_height - 30.0)
                                         .show(ui, |ui| {
                                             ui.vertical_centered(|ui| {
-                                                // Large thumbnail or icon in preview column
                                                 let prev_box_size = 180.0;
                                                 let (p_rect, _) = ui.allocate_exact_size(
                                                     egui::vec2(prev_box_size, prev_box_size),
@@ -332,7 +372,6 @@ pub fn render_column_view(
             });
         });
 
-    // Handle opening/closing subcolumns based on user interaction
     if let Some((col_idx, sub_path)) = open_sub_dir {
         state.columns.truncate(col_idx + 1);
         let mut sub_items = read_directory(&sub_path, show_hidden);

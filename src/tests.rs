@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests {
     use std::io::Write;
+    use crate::fs::operations::{copy_recursively, create_folder, get_unique_path, rename_path};
+    use crate::fs::watcher::DirWatcher;
     use crate::renderer_3d::loaders::stl::load_stl;
 
     #[test]
@@ -37,5 +39,71 @@ mod tests {
             assert!(color_img.width() > 0);
             assert!(color_img.height() > 0);
         }
+    }
+
+    #[test]
+    fn test_get_unique_path() {
+        let temp = std::env::temp_dir().join("explorer_test_unique");
+        let _ = std::fs::create_dir_all(&temp);
+
+        let file1 = temp.join("documento.txt");
+        std::fs::write(&file1, "hola").unwrap();
+
+        let unique1 = get_unique_path(&file1);
+        assert_eq!(unique1.file_name().unwrap(), "documento (copia).txt");
+
+        std::fs::write(&unique1, "hola 2").unwrap();
+        let unique2 = get_unique_path(&file1);
+        assert_eq!(unique2.file_name().unwrap(), "documento (copia 2).txt");
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_file_operations_create_copy_rename() {
+        let temp = std::env::temp_dir().join("explorer_test_ops");
+        let _ = std::fs::create_dir_all(&temp);
+
+        // Test create folder
+        let created_dir = create_folder(&temp, "MiCarpeta").unwrap();
+        assert!(created_dir.exists() && created_dir.is_dir());
+
+        // Test file copy
+        let file_src = temp.join("original.txt");
+        std::fs::write(&file_src, "test content").unwrap();
+
+        let file_dst = created_dir.join("copia.txt");
+        copy_recursively(&file_src, &file_dst).unwrap();
+        assert!(file_dst.exists());
+        assert_eq!(std::fs::read_to_string(&file_dst).unwrap(), "test content");
+
+        // Test rename
+        let renamed = rename_path(&file_dst, "renombrado.txt").unwrap();
+        assert!(!file_dst.exists());
+        assert!(renamed.exists());
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_dir_watcher() {
+        let temp = std::env::temp_dir().join("explorer_test_watcher");
+        let _ = std::fs::create_dir_all(&temp);
+
+        let mut watcher = DirWatcher::new();
+        watcher.watch(&temp);
+
+        // Initially no changes
+        assert!(!watcher.poll_changes());
+
+        // Create a file in watched directory
+        let new_file = temp.join("notify_test.txt");
+        std::fs::write(&new_file, "data").unwrap();
+
+        // Give inotify a moment to notify
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert!(watcher.poll_changes());
+
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }
