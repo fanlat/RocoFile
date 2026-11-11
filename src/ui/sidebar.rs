@@ -1,0 +1,328 @@
+use std::path::{Path, PathBuf};
+use egui::{Color32, Rect, RichText, Sense, Ui};
+use crate::config::AppConfig;
+use crate::fs::tags::{TagDefinition, TagManager};
+use crate::ui::icons::draw_sidebar_icon;
+
+pub struct SidebarAction {
+    pub navigate_to: Option<PathBuf>,
+    pub filter_by_tag: Option<String>,
+}
+
+pub struct TagEditorModal {
+    pub is_open: bool,
+    pub is_new: bool,
+    pub tag_id: String,
+    pub name: String,
+    pub color: [u8; 3],
+}
+
+impl Default for TagEditorModal {
+    fn default() -> Self {
+        Self {
+            is_open: false,
+            is_new: true,
+            tag_id: String::new(),
+            name: String::new(),
+            color: [255, 69, 58],
+        }
+    }
+}
+
+impl TagEditorModal {
+    pub fn open_create(&mut self) {
+        self.is_open = true;
+        self.is_new = true;
+        self.tag_id.clear();
+        self.name.clear();
+        self.color = [10, 132, 255]; // default blue
+    }
+
+    pub fn open_edit(&mut self, tag: &TagDefinition) {
+        self.is_open = true;
+        self.is_new = false;
+        self.tag_id = tag.id.clone();
+        self.name = tag.name.clone();
+        self.color = tag.color;
+    }
+
+    pub fn ui(&mut self, ctx: &egui::Context, tag_manager: &mut TagManager) {
+        if !self.is_open {
+            return;
+        }
+
+        let title = if self.is_new {
+            "Nueva Etiqueta"
+        } else {
+            "Editar Etiqueta"
+        };
+
+        let mut is_open = self.is_open;
+        egui::Window::new(title)
+            .open(&mut is_open)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.viewport_rect().center())
+            .default_size([280.0, 200.0])
+            .resizable(false)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                ui.add_space(4.0);
+                ui.label("Nombre de la etiqueta:");
+                ui.text_edit_singleline(&mut self.name);
+
+                ui.add_space(8.0);
+                ui.label("Color:");
+
+                // Palette presets & custom color picker
+                ui.horizontal(|ui| {
+                    let presets: [[u8; 3]; 7] = [
+                        [255, 69, 58],   // Red
+                        [255, 159, 10],  // Orange
+                        [255, 214, 10],  // Yellow
+                        [48, 209, 88],   // Green
+                        [10, 132, 255],  // Blue
+                        [191, 90, 242],  // Purple
+                        [142, 142, 147], // Gray
+                    ];
+
+                    for p in presets {
+                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::click());
+                        let col = Color32::from_rgb(p[0], p[1], p[2]);
+                        ui.painter().circle_filled(rect.center(), 7.0, col);
+
+                        if self.color == p {
+                            ui.painter().circle_stroke(rect.center(), 8.0, egui::Stroke::new(1.8, Color32::WHITE));
+                        }
+
+                        if resp.clicked() {
+                            self.color = p;
+                        }
+                    }
+                });
+
+                ui.add_space(6.0);
+                let mut rgb_f32 = [
+                    self.color[0] as f32 / 255.0,
+                    self.color[1] as f32 / 255.0,
+                    self.color[2] as f32 / 255.0,
+                ];
+                if ui.color_edit_button_rgb(&mut rgb_f32).changed() {
+                    self.color = [
+                        (rgb_f32[0] * 255.0) as u8,
+                        (rgb_f32[1] * 255.0) as u8,
+                        (rgb_f32[2] * 255.0) as u8,
+                    ];
+                }
+
+                ui.add_space(14.0);
+                ui.separator();
+
+                ui.horizontal(|ui| {
+                    if ui.button("Cancelar").clicked() {
+                        self.is_open = false;
+                    }
+
+                    if !self.is_new {
+                        if ui.button(RichText::new("Eliminar").color(Color32::from_rgb(255, 100, 100))).clicked() {
+                            tag_manager.delete_tag_definition(&self.tag_id);
+                            self.is_open = false;
+                        }
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let can_save = !self.name.trim().is_empty();
+                        if ui.add_enabled(can_save, egui::Button::new("Guardar")).clicked() {
+                            if self.is_new {
+                                tag_manager.add_tag_definition(self.name.trim(), self.color);
+                            } else {
+                                tag_manager.update_tag_definition(&self.tag_id, self.name.trim(), self.color);
+                            }
+                            self.is_open = false;
+                        }
+                    });
+                });
+            });
+
+        self.is_open = is_open;
+    }
+}
+
+pub fn render_sidebar(
+    ui: &mut Ui,
+    config: &mut AppConfig,
+    tag_manager: &mut TagManager,
+    current_path: &Path,
+    active_tag_filter: Option<&str>,
+    tag_editor: &mut TagEditorModal,
+) -> SidebarAction {
+    let mut action = SidebarAction {
+        navigate_to: None,
+        filter_by_tag: None,
+    };
+
+    ui.vertical(|ui| {
+        ui.add_space(6.0);
+
+        // Section: Favoritos
+        ui.label(RichText::new("FAVORITOS").size(11.0).strong().color(Color32::from_gray(130)));
+        ui.add_space(4.0);
+
+        let mut remove_fav = None;
+
+        for fav in &config.favorites {
+            let is_active = current_path == fav && active_tag_filter.is_none();
+            let name = fav
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| fav.to_string_lossy().to_string());
+
+            let icon_type = if fav == &dirs::home_dir().unwrap_or_default() {
+                "home"
+            } else if fav == &dirs::download_dir().unwrap_or_default() {
+                "download"
+            } else if fav == &dirs::document_dir().unwrap_or_default() {
+                "document"
+            } else if fav == &dirs::picture_dir().unwrap_or_default() {
+                "picture"
+            } else if fav == &dirs::video_dir().unwrap_or_default() {
+                "video"
+            } else if fav == &dirs::audio_dir().unwrap_or_default() {
+                "music"
+            } else {
+                "folder"
+            };
+
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::click());
+
+            if is_active {
+                ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(60, 120, 220, 50));
+            } else if resp.hovered() {
+                ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12));
+            }
+
+            // Draw vector icon
+            let icon_rect = Rect::from_center_size(
+                egui::pos2(rect.left() + 16.0, rect.center().y),
+                egui::vec2(16.0, 16.0),
+            );
+            draw_sidebar_icon(ui.painter(), icon_rect, icon_type, is_active);
+
+            ui.painter().text(
+                egui::pos2(rect.left() + 32.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                &name,
+                egui::FontId::proportional(13.0),
+                if is_active { Color32::from_rgb(100, 180, 255) } else { Color32::from_gray(220) },
+            );
+
+            if resp.clicked() {
+                action.navigate_to = Some(fav.clone());
+            }
+
+            // Right click allows removing from favorites if not default home
+            if resp.secondary_clicked() {
+                remove_fav = Some(fav.clone());
+            }
+        }
+
+        if let Some(to_remove) = remove_fav {
+            config.remove_favorite(&to_remove);
+        }
+
+        ui.add_space(14.0);
+
+        // Section: Ubicaciones
+        ui.label(RichText::new("UBICACIONES").size(11.0).strong().color(Color32::from_gray(130)));
+        ui.add_space(4.0);
+
+        let root_path = PathBuf::from("/");
+        let is_root_active = current_path == root_path && active_tag_filter.is_none();
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::click());
+        if is_root_active {
+            ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(60, 120, 220, 50));
+        } else if resp.hovered() {
+            ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12));
+        }
+
+        let icon_rect = Rect::from_center_size(
+            egui::pos2(rect.left() + 16.0, rect.center().y),
+            egui::vec2(16.0, 16.0),
+        );
+        draw_sidebar_icon(ui.painter(), icon_rect, "root", is_root_active);
+
+        ui.painter().text(
+            egui::pos2(rect.left() + 32.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            "Sistema Raíz (/)",
+            egui::FontId::proportional(13.0),
+            if is_root_active { Color32::from_rgb(100, 180, 255) } else { Color32::from_gray(220) },
+        );
+        if resp.clicked() {
+            action.navigate_to = Some(root_path);
+        }
+
+        ui.add_space(14.0);
+
+        // Section: Etiquetas (Finder Color Dots) + Add Custom Tag Button!
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("ETIQUETAS").size(11.0).strong().color(Color32::from_gray(130)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(RichText::new("+").size(13.0).strong()).on_hover_text("Crear nueva etiqueta personalizada").clicked() {
+                    tag_editor.open_create();
+                }
+            });
+        });
+        ui.add_space(4.0);
+
+        let defs = tag_manager.data.definitions.clone();
+        for def in &defs {
+            let is_tag_active = active_tag_filter == Some(&def.id);
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::click());
+
+            if is_tag_active {
+                ui.painter().rect_filled(rect, 4.0, Color32::from_rgba_unmultiplied(60, 120, 220, 50));
+            } else if resp.hovered() {
+                ui.painter().rect_filled(rect, 4.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12));
+            }
+
+            // Colored circle
+            let circle_center = egui::pos2(rect.left() + 12.0, rect.center().y);
+            ui.painter().circle_filled(circle_center, 4.5, def.to_egui_color());
+
+            // Tag name
+            ui.painter().text(
+                egui::pos2(rect.left() + 24.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                &def.name,
+                egui::FontId::proportional(12.5),
+                if is_tag_active { Color32::from_rgb(100, 180, 255) } else { Color32::from_gray(210) },
+            );
+
+            // Edit gear icon on hover
+            if resp.hovered() {
+                ui.painter().text(
+                    egui::pos2(rect.right() - 10.0, rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    "✎",
+                    egui::FontId::proportional(12.0),
+                    Color32::from_gray(160),
+                );
+            }
+
+            if resp.clicked() {
+                // If clicked, toggle tag filter
+                if is_tag_active {
+                    action.filter_by_tag = Some(String::new()); // Clear filter
+                } else {
+                    action.filter_by_tag = Some(def.id.clone());
+                }
+            }
+
+            if resp.secondary_clicked() {
+                tag_editor.open_edit(def);
+            }
+        }
+    });
+
+    action
+}
