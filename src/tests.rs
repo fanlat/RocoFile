@@ -120,4 +120,23 @@ mod tests {
             assert!(!c.name.is_empty());
         }
     }
+
+    #[test]
+    fn test_tab_state_and_titles() {
+        use crate::config::ViewMode;
+        use crate::ui::tab_bar::TabState;
+        use std::path::PathBuf;
+
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        let tab1 = TabState::new(1, home.clone(), ViewMode::List);
+        assert_eq!(tab1.title(), "Inicio");
+
+        let custom_dir = PathBuf::from("/tmp");
+        let tab2 = TabState::new(2, custom_dir, ViewMode::Grid);
+        assert_eq!(tab2.title(), "tmp");
+
+        let mut tab3 = TabState::new(3, PathBuf::from("/tmp"), ViewMode::Columns);
+        tab3.active_tag_filter = Some("Trabajo".to_string());
+        assert_eq!(tab3.title(), "🏷 Trabajo");
+    }
 }

@@ -15,22 +15,19 @@ use crate::ui::context_menu::{render_context_menu, ContextMenuAction, ContextMen
 use crate::ui::dialogs::{NewFolderModal, NotificationToast, RenameModal};
 use crate::ui::quicklook::QuickLookModal;
 use crate::ui::sidebar::{render_sidebar, TagEditorModal};
+use crate::ui::tab_bar::{render_tab_bar, TabBarAction, TabState};
 use crate::ui::topbar::render_topbar;
 use crate::ui::views::{
-    render_column_view, render_grid_view, render_list_view, ColumnViewState,
+    render_column_view, render_grid_view, render_list_view,
 };
 
 pub struct RocofileApp {
     pub config: AppConfig,
     pub tag_manager: TagManager,
-    pub current_items: Vec<FileItem>,
-    pub selected_item: Option<FileItem>,
-    pub history_back: Vec<PathBuf>,
-    pub history_forward: Vec<PathBuf>,
-    pub search_query: String,
-    pub active_tag_filter: Option<String>,
+    pub tabs: Vec<TabState>,
+    pub active_tab_index: usize,
+    pub next_tab_id: u64,
     pub quicklook: QuickLookModal,
-    pub column_state: ColumnViewState,
     pub context_menu: ContextMenuState,
     pub tag_editor: TagEditorModal,
     pub thumbnail_manager: ThumbnailManager,
@@ -51,15 +48,13 @@ impl RocofileApp {
 
         let drive_manager = AsyncDriveManager::new();
 
+        let initial_tab = TabState::new(1, config.current_path.clone(), config.view_mode);
+
         let mut app = Self {
-            current_items: Vec::new(),
-            selected_item: None,
-            history_back: Vec::new(),
-            history_forward: Vec::new(),
-            search_query: String::new(),
-            active_tag_filter: None,
+            tabs: vec![initial_tab],
+            active_tab_index: 0,
+            next_tab_id: 2,
             quicklook: QuickLookModal::new(),
-            column_state: ColumnViewState::default(),
             context_menu: ContextMenuState::default(),
             tag_editor: TagEditorModal::default(),
             thumbnail_manager: ThumbnailManager::new(),
@@ -77,27 +72,46 @@ impl RocofileApp {
         app
     }
 
+    #[inline]
+    pub fn active_tab(&self) -> &TabState {
+        let idx = self.active_tab_index.min(self.tabs.len().saturating_sub(1));
+        &self.tabs[idx]
+    }
+
+    #[inline]
+    pub fn active_tab_mut(&mut self) -> &mut TabState {
+        let idx = self.active_tab_index.min(self.tabs.len().saturating_sub(1));
+        &mut self.tabs[idx]
+    }
+
     pub fn navigate_to(&mut self, new_path: PathBuf) {
         if !new_path.exists() {
             return;
         }
 
-        if new_path != self.config.current_path {
-            self.history_back.push(self.config.current_path.clone());
-            self.history_forward.clear();
+        let current = self.active_tab().path.clone();
+        if new_path != current {
+            let tab = self.active_tab_mut();
+            tab.history_back.push(current);
+            tab.history_forward.clear();
+            tab.path = new_path.clone();
             self.config.current_path = new_path.clone();
             self.config.save();
         }
 
         self.dir_watcher.watch(&new_path);
-        self.active_tag_filter = None;
-        self.selected_item = None;
+        let tab = self.active_tab_mut();
+        tab.active_tag_filter = None;
+        tab.selected_item = None;
         self.refresh_directory();
     }
 
     pub fn go_back(&mut self) {
-        if let Some(prev) = self.history_back.pop() {
-            self.history_forward.push(self.config.current_path.clone());
+        let tab = self.active_tab_mut();
+        if let Some(prev) = tab.history_back.pop() {
+            let curr = tab.path.clone();
+            tab.history_forward.push(curr);
+            tab.path = prev.clone();
             self.config.current_path = prev.clone();
             self.config.save();
             self.dir_watcher.watch(&prev);
@@ -106,8 +120,11 @@ impl RocofileApp {
     }
 
     pub fn go_forward(&mut self) {
-        if let Some(next) = self.history_forward.pop() {
-            self.history_back.push(self.config.current_path.clone());
+        let tab = self.active_tab_mut();
+        if let Some(next) = tab.history_forward.pop() {
+            let curr = tab.path.clone();
+            tab.history_back.push(curr);
+            tab.path = next.clone();
             self.config.current_path = next.clone();
             self.config.save();
             self.dir_watcher.watch(&next);
@@ -116,28 +133,120 @@ impl RocofileApp {
     }
 
     pub fn refresh_directory(&mut self) {
-        if let Some(tag_id) = &self.active_tag_filter {
+        let show_hidden = self.config.show_hidden;
+        let sort_by = self.config.sort_by;
+        let sort_ascending = self.config.sort_ascending;
+        let current_path = self.active_tab().path.clone();
+        let active_tag_filter = self.active_tab().active_tag_filter.clone();
+
+        if let Some(tag_id) = &active_tag_filter {
             let paths = self.tag_manager.get_tagged_file_paths(tag_id);
-            self.current_items = paths.into_iter().filter_map(|p| FileItem::from_path(&p)).collect();
+            let items: Vec<FileItem> = paths.into_iter().filter_map(|p| FileItem::from_path(&p)).collect();
+            let tab = self.active_tab_mut();
+            tab.current_items = items;
         } else {
-            let mut items = read_directory(&self.config.current_path, self.config.show_hidden);
-            sort_items(&mut items, self.config.sort_by, self.config.sort_ascending);
-            self.current_items = items;
+            let mut items = read_directory(&current_path, show_hidden);
+            sort_items(&mut items, sort_by, sort_ascending);
+            let tab = self.active_tab_mut();
+            tab.current_items = items;
         }
 
-        self.column_state.sync_with_path(&self.config.current_path, self.config.show_hidden, &self.config);
+        let path = current_path.clone();
+        self.active_tab_mut().column_state.sync_with_path(&path, show_hidden, sort_by, sort_ascending);
     }
 
     pub fn filtered_items(&self) -> Vec<FileItem> {
-        if self.search_query.trim().is_empty() {
-            self.current_items.clone()
+        let tab = self.active_tab();
+        if tab.search_query.trim().is_empty() {
+            tab.current_items.clone()
         } else {
-            let query = self.search_query.to_lowercase();
-            self.current_items
+            let query = tab.search_query.to_lowercase();
+            tab.current_items
                 .iter()
                 .filter(|item| item.name.to_lowercase().contains(&query))
                 .cloned()
                 .collect()
+        }
+    }
+
+    pub fn open_tab(&mut self, path: PathBuf) {
+        if !path.exists() {
+            return;
+        }
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let view_mode = self.active_tab().view_mode;
+        let mut new_tab = TabState::new(id, path.clone(), view_mode);
+
+        let mut items = read_directory(&path, self.config.show_hidden);
+        sort_items(&mut items, self.config.sort_by, self.config.sort_ascending);
+        new_tab.current_items = items;
+        new_tab.column_state.sync_with_path(&path, self.config.show_hidden, self.config.sort_by, self.config.sort_ascending);
+
+        self.tabs.push(new_tab);
+        self.active_tab_index = self.tabs.len() - 1;
+        self.config.current_path = path.clone();
+        self.config.save();
+        self.dir_watcher.watch(&path);
+    }
+
+    pub fn close_tab(&mut self, index: usize) {
+        if self.tabs.len() <= 1 {
+            let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+            self.navigate_to(home);
+            return;
+        }
+
+        self.tabs.remove(index);
+        if self.active_tab_index >= self.tabs.len() {
+            self.active_tab_index = self.tabs.len() - 1;
+        } else if index < self.active_tab_index {
+            self.active_tab_index = self.active_tab_index.saturating_sub(1);
+        }
+
+        let current_path = self.active_tab().path.clone();
+        let current_view_mode = self.active_tab().view_mode;
+        self.config.current_path = current_path.clone();
+        self.config.view_mode = current_view_mode;
+        self.config.save();
+        self.dir_watcher.watch(&current_path);
+        self.refresh_directory();
+    }
+
+    pub fn switch_tab(&mut self, index: usize) {
+        if index < self.tabs.len() && index != self.active_tab_index {
+            self.active_tab_index = index;
+            let current_path = self.active_tab().path.clone();
+            let current_view_mode = self.active_tab().view_mode;
+            self.config.current_path = current_path.clone();
+            self.config.view_mode = current_view_mode;
+            self.dir_watcher.watch(&current_path);
+            self.refresh_directory();
+        }
+    }
+
+    pub fn close_other_tabs(&mut self, keep_index: usize) {
+        if keep_index < self.tabs.len() {
+            let kept = self.tabs.remove(keep_index);
+            self.tabs = vec![kept];
+            self.active_tab_index = 0;
+            let current_path = self.active_tab().path.clone();
+            let current_view_mode = self.active_tab().view_mode;
+            self.config.current_path = current_path.clone();
+            self.config.view_mode = current_view_mode;
+            self.config.save();
+            self.dir_watcher.watch(&current_path);
+            self.refresh_directory();
+        }
+    }
+
+    pub fn duplicate_tab(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            let mut tab_clone = self.tabs[index].clone();
+            tab_clone.id = self.next_tab_id;
+            self.next_tab_id += 1;
+            self.tabs.insert(index + 1, tab_clone);
+            self.switch_tab(index + 1);
         }
     }
 
@@ -228,8 +337,8 @@ impl RocofileApp {
         match trash_path(path) {
             Ok(()) => {
                 self.show_toast("Movido a la papelera", false);
-                if self.selected_item.as_ref().map_or(false, |s| &s.path == path) {
-                    self.selected_item = None;
+                if self.active_tab().selected_item.as_ref().map_or(false, |s| &s.path == path) {
+                    self.active_tab_mut().selected_item = None;
                 }
                 self.refresh_directory();
             }
@@ -285,21 +394,69 @@ impl RocofileApp {
 
         // Ctrl / Cmd shortcuts
         if modifiers.command || modifiers.ctrl {
+            // Ctrl + T: New Tab
+            if ctx.input(|i| i.key_pressed(Key::T)) {
+                let curr = self.active_tab().path.clone();
+                self.open_tab(curr);
+                return;
+            }
+
+            // Ctrl + W: Close Tab
+            if ctx.input(|i| i.key_pressed(Key::W)) {
+                self.close_tab(self.active_tab_index);
+                return;
+            }
+
+            // Ctrl + Tab: Next Tab
+            if !modifiers.shift && ctx.input(|i| i.key_pressed(Key::Tab)) {
+                if self.tabs.len() > 1 {
+                    let next = (self.active_tab_index + 1) % self.tabs.len();
+                    self.switch_tab(next);
+                }
+                return;
+            }
+
+            // Ctrl + Shift + Tab: Previous Tab
+            if modifiers.shift && ctx.input(|i| i.key_pressed(Key::Tab)) {
+                if self.tabs.len() > 1 {
+                    let prev = (self.active_tab_index + self.tabs.len() - 1) % self.tabs.len();
+                    self.switch_tab(prev);
+                }
+                return;
+            }
+
+            // Ctrl + 1..9: Switch directly to Tab
+            let numbers = [
+                (1, Key::Num1), (2, Key::Num2), (3, Key::Num3),
+                (4, Key::Num4), (5, Key::Num5), (6, Key::Num6),
+                (7, Key::Num7), (8, Key::Num8), (9, Key::Num9),
+            ];
+            for (idx, key) in numbers {
+                if ctx.input(|i| i.key_pressed(key)) {
+                    if idx <= self.tabs.len() {
+                        self.switch_tab(idx - 1);
+                        return;
+                    }
+                }
+            }
+
             if modifiers.shift && ctx.input(|i| i.key_pressed(Key::N)) {
                 self.new_folder_modal.open(self.config.current_path.clone());
                 return;
             }
 
             if ctx.input(|i| i.key_pressed(Key::C)) {
-                if let Some(item) = &self.selected_item {
-                    self.perform_copy(vec![item.path.clone()]);
+                if let Some(item) = &self.active_tab().selected_item {
+                    let path = item.path.clone();
+                    self.perform_copy(vec![path]);
                     return;
                 }
             }
 
             if ctx.input(|i| i.key_pressed(Key::X)) {
-                if let Some(item) = &self.selected_item {
-                    self.perform_cut(vec![item.path.clone()]);
+                if let Some(item) = &self.active_tab().selected_item {
+                    let path = item.path.clone();
+                    self.perform_cut(vec![path]);
                     return;
                 }
             }
@@ -312,40 +469,44 @@ impl RocofileApp {
 
         // F2 to Rename
         if ctx.input(|i| i.key_pressed(Key::F2)) {
-            if let Some(item) = &self.selected_item {
-                self.rename_modal.open(item.clone());
+            if let Some(item) = &self.active_tab().selected_item {
+                let item = item.clone();
+                self.rename_modal.open(item);
                 return;
             }
         }
 
         // Delete to Trash
         if ctx.input(|i| i.key_pressed(Key::Delete)) {
-            if let Some(item) = &self.selected_item {
-                self.perform_trash(&item.path.clone());
+            if let Some(item) = &self.active_tab().selected_item {
+                let path = item.path.clone();
+                self.perform_trash(&path);
                 return;
             }
         }
 
         // Spacebar triggers Quick Look
         if ctx.input(|i| i.key_pressed(Key::Space)) {
-            if self.selected_item.is_none() {
+            if self.active_tab().selected_item.is_none() {
                 let filtered = self.filtered_items();
                 if let Some(first) = filtered.into_iter().find(|i| !i.is_dir) {
-                    self.selected_item = Some(first);
+                    self.active_tab_mut().selected_item = Some(first);
                 }
             }
-            self.quicklook.toggle(self.selected_item.clone());
+            let sel = self.active_tab().selected_item.clone();
+            self.quicklook.toggle(sel);
             return;
         }
 
         // Enter opens folder or file
         if ctx.input(|i| i.key_pressed(Key::Enter)) {
-            if let Some(item) = &self.selected_item {
+            if let Some(item) = &self.active_tab().selected_item {
                 if item.is_dir {
                     let p = item.path.clone();
                     self.navigate_to(p);
                 } else {
-                    open_file_with_default_app(&item.path);
+                    let p = item.path.clone();
+                    open_file_with_default_app(&p);
                 }
                 return;
             }
@@ -364,6 +525,7 @@ impl RocofileApp {
         let items = self.filtered_items();
         if !items.is_empty() {
             let current_idx = self
+                .active_tab()
                 .selected_item
                 .as_ref()
                 .and_then(|sel| items.iter().position(|i| i.path == sel.path));
@@ -384,7 +546,7 @@ impl RocofileApp {
 
             if let Some(idx) = new_idx {
                 let item = items[idx].clone();
-                self.selected_item = Some(item.clone());
+                self.active_tab_mut().selected_item = Some(item.clone());
                 self.quicklook.set_file(item);
             }
         }
@@ -450,14 +612,18 @@ impl eframe::App for RocofileApp {
         self.handle_keyboard_shortcuts(&ctx);
 
         // Top Navigation Bar
+        let can_back = !self.active_tab().history_back.is_empty();
+        let can_fwd = !self.active_tab().history_forward.is_empty();
+        let mut search_buf = self.active_tab().search_query.clone();
+
         Panel::top("top_panel").show(ui, |ui| {
             ui.add_space(6.0);
             let action = render_topbar(
                 ui,
                 &mut self.config,
-                !self.history_back.is_empty(),
-                !self.history_forward.is_empty(),
-                &mut self.search_query,
+                can_back,
+                can_fwd,
+                &mut search_buf,
             );
             ui.add_space(6.0);
 
@@ -478,8 +644,37 @@ impl eframe::App for RocofileApp {
             }
         });
 
+        self.active_tab_mut().search_query = search_buf;
+        self.active_tab_mut().view_mode = self.config.view_mode;
+
+        // Tab Bar Panel
+        Panel::top("tab_bar_panel").show(ui, |ui| {
+            if let Some(tab_action) = render_tab_bar(ui, &self.tabs, self.active_tab_index) {
+                match tab_action {
+                    TabBarAction::Select(idx) => {
+                        self.switch_tab(idx);
+                    }
+                    TabBarAction::Close(idx) => {
+                        self.close_tab(idx);
+                    }
+                    TabBarAction::NewTab => {
+                        let curr = self.active_tab().path.clone();
+                        self.open_tab(curr);
+                    }
+                    TabBarAction::CloseOthers(keep_idx) => {
+                        self.close_other_tabs(keep_idx);
+                    }
+                    TabBarAction::Duplicate(idx) => {
+                        self.duplicate_tab(idx);
+                    }
+                }
+            }
+        });
+
         // Sidebar
         let current_path = self.config.current_path.clone();
+        let current_tag_filter = self.active_tab().active_tag_filter.clone();
+
         Panel::left("sidebar_panel")
             .resizable(true)
             .default_size(self.config.sidebar_width)
@@ -492,7 +687,7 @@ impl eframe::App for RocofileApp {
                     &self.drive_manager.cloud_drives,
                     &self.drive_manager.disk_drives,
                     &current_path,
-                    self.active_tag_filter.as_deref(),
+                    current_tag_filter.as_deref(),
                     &mut self.tag_editor,
                 );
 
@@ -500,11 +695,15 @@ impl eframe::App for RocofileApp {
                     self.navigate_to(path);
                 }
 
+                if let Some(path) = action.open_in_new_tab {
+                    self.open_tab(path);
+                }
+
                 if let Some(tag_id) = action.filter_by_tag {
                     if tag_id.is_empty() {
-                        self.active_tag_filter = None;
+                        self.active_tab_mut().active_tag_filter = None;
                     } else {
-                        self.active_tag_filter = Some(tag_id);
+                        self.active_tab_mut().active_tag_filter = Some(tag_id);
                     }
                     self.refresh_directory();
                 }
@@ -530,9 +729,11 @@ impl eframe::App for RocofileApp {
             ui.set_height(full_height);
 
             let items = self.filtered_items();
-            let sel_path = self.selected_item.as_ref().map(|i| i.path.as_path());
+            let sel_path_buf = self.active_tab().selected_item.as_ref().map(|i| i.path.clone());
+            let sel_path = sel_path_buf.as_deref();
+            let view_mode = self.active_tab().view_mode;
 
-            match self.config.view_mode {
+            match view_mode {
                 ViewMode::List => {
                     let action = render_list_view(
                         ui,
@@ -542,8 +743,11 @@ impl eframe::App for RocofileApp {
                         &mut self.thumbnail_manager,
                     );
                     if let Some(item) = action.selected {
-                        self.selected_item = Some(item.clone());
+                        self.active_tab_mut().selected_item = Some(item.clone());
                         self.quicklook.set_file(item);
+                    }
+                    if let Some(path) = action.open_in_new_tab {
+                        self.open_tab(path);
                     }
                     if let Some(item) = action.activated {
                         if item.is_dir {
@@ -578,8 +782,11 @@ impl eframe::App for RocofileApp {
                         self.config.grid_icon_size,
                     );
                     if let Some(item) = action.selected {
-                        self.selected_item = Some(item.clone());
+                        self.active_tab_mut().selected_item = Some(item.clone());
                         self.quicklook.set_file(item);
+                    }
+                    if let Some(path) = action.open_in_new_tab {
+                        self.open_tab(path);
                     }
                     if let Some(item) = action.activated {
                         if item.is_dir {
@@ -607,15 +814,18 @@ impl eframe::App for RocofileApp {
                 ViewMode::Columns => {
                     let action = render_column_view(
                         ui,
-                        &mut self.column_state,
+                        &mut self.tabs[self.active_tab_index].column_state,
                         &self.config,
                         &self.tag_manager,
                         &mut self.thumbnail_manager,
                         self.config.show_hidden,
                     );
                     if let Some(item) = action.selected {
-                        self.selected_item = Some(item.clone());
+                        self.active_tab_mut().selected_item = Some(item.clone());
                         self.quicklook.set_file(item);
+                    }
+                    if let Some(path) = action.open_in_new_tab {
+                        self.open_tab(path);
                     }
                     if let Some(item) = action.activated {
                         if item.is_dir {
@@ -656,6 +866,9 @@ impl eframe::App for RocofileApp {
                     } else {
                         open_file_with_default_app(&item.path);
                     }
+                }
+                ContextMenuAction::OpenInNewTab(path) => {
+                    self.open_tab(path);
                 }
                 ContextMenuAction::Preview(item) => {
                     self.quicklook.open(item);

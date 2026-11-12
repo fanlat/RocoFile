@@ -7,6 +7,7 @@ use crate::ui::icons::draw_sidebar_icon;
 
 pub struct SidebarAction {
     pub navigate_to: Option<PathBuf>,
+    pub open_in_new_tab: Option<PathBuf>,
     pub filter_by_tag: Option<String>,
     pub move_item: Option<(PathBuf, PathBuf)>,
     pub mount_drive: Option<DriveItem>,
@@ -162,6 +163,7 @@ pub fn render_sidebar(
 ) -> SidebarAction {
     let mut action = SidebarAction {
         navigate_to: None,
+        open_in_new_tab: None,
         filter_by_tag: None,
         move_item: None,
         mount_drive: None,
@@ -239,9 +241,21 @@ pub fn render_sidebar(
                 action.navigate_to = Some(fav.clone());
             }
 
-            if resp.secondary_clicked() {
-                remove_fav = Some(fav.clone());
+            if resp.middle_clicked() {
+                action.open_in_new_tab = Some(fav.clone());
             }
+
+            resp.context_menu(|ui| {
+                if ui.button("Abrir en nueva pestaña").clicked() {
+                    action.open_in_new_tab = Some(fav.clone());
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Eliminar de Favoritos").clicked() {
+                    remove_fav = Some(fav.clone());
+                    ui.close();
+                }
+            });
         }
 
         if let Some(to_remove) = remove_fav {
@@ -342,6 +356,13 @@ pub fn render_sidebar(
                         action.mount_drive = Some(drive.clone());
                     }
                 }
+                if resp.middle_clicked() {
+                    if drive.is_mounted {
+                        if let Some(p) = &drive.path {
+                            action.open_in_new_tab = Some(p.clone());
+                        }
+                    }
+                }
             }
         }
 
@@ -434,6 +455,13 @@ pub fn render_sidebar(
                         action.mount_drive = Some(drive.clone());
                     }
                 }
+                if resp.middle_clicked() {
+                    if drive.is_mounted {
+                        if let Some(p) = &drive.path {
+                            action.open_in_new_tab = Some(p.clone());
+                        }
+                    }
+                }
             }
         }
 
@@ -466,7 +494,10 @@ pub fn render_sidebar(
             if is_root_active { Color32::from_rgb(100, 180, 255) } else { Color32::from_gray(220) },
         );
         if resp.clicked() {
-            action.navigate_to = Some(root_path);
+            action.navigate_to = Some(root_path.clone());
+        }
+        if resp.middle_clicked() {
+            action.open_in_new_tab = Some(root_path);
         }
 
         ui.add_space(14.0);

@@ -8,6 +8,7 @@ use crate::ui::icons::{draw_file_icon, draw_folder_icon};
 pub struct ListViewAction {
     pub selected: Option<FileItem>,
     pub activated: Option<FileItem>,
+    pub open_in_new_tab: Option<PathBuf>,
     pub right_clicked: Option<FileItem>,
     pub empty_space_right_clicked: bool,
     pub move_item: Option<(PathBuf, PathBuf)>,
@@ -23,6 +24,7 @@ pub fn render_list_view(
     let mut action = ListViewAction {
         selected: None,
         activated: None,
+        open_in_new_tab: None,
         right_clicked: None,
         empty_space_right_clicked: false,
         move_item: None,
@@ -206,6 +208,10 @@ pub fn render_list_view(
 
                 if full_row_resp.double_clicked() {
                     action.activated = Some(item.clone());
+                }
+
+                if full_row_resp.middle_clicked() && item.is_dir {
+                    action.open_in_new_tab = Some(item.path.clone());
                 }
 
                 if full_row_resp.secondary_clicked() {

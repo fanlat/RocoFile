@@ -519,6 +519,15 @@ pub fn render_context_menu_item(
             let p3 = ic + egui::vec2(4.5, 0.0);
             painter.add(egui::Shape::convex_polygon(vec![p1, p2, p3], icon_color, Stroke::NONE));
         }
+        "open_in_tab" => {
+            // Window/tab box with plus
+            let r = Rect::from_center_size(ic + egui::vec2(-1.0, 1.0), egui::vec2(8.5, 7.5));
+            painter.rect_stroke(r, 1.0, Stroke::new(1.1, icon_color), egui::StrokeKind::Inside);
+            painter.line_segment([r.left_top() + egui::vec2(0.0, 2.0), r.right_top() + egui::vec2(0.0, 2.0)], Stroke::new(1.0, icon_color));
+            let pc = ic + egui::vec2(3.5, -3.5);
+            painter.line_segment([pc + egui::vec2(-2.5, 0.0), pc + egui::vec2(2.5, 0.0)], Stroke::new(1.3, icon_color));
+            painter.line_segment([pc + egui::vec2(0.0, -2.5), pc + egui::vec2(0.0, 2.5)], Stroke::new(1.3, icon_color));
+        }
         "cut" => {
             // Scissors
             painter.circle_stroke(ic + egui::vec2(-3.0, 3.0), 2.2, Stroke::new(1.2, icon_color));

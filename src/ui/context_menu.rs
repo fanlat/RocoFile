@@ -24,6 +24,7 @@ impl Default for ContextMenuState {
 
 pub enum ContextMenuAction {
     Open(FileItem),
+    OpenInNewTab(PathBuf),
     Preview(FileItem),
     Copy(PathBuf),
     Cut(PathBuf),
@@ -120,6 +121,13 @@ pub fn render_context_menu(
                         if render_context_menu_item(ui, "open", "Abrir", None, true).clicked() {
                             action = Some(ContextMenuAction::Open(item.clone()));
                             close_menu = true;
+                        }
+
+                        if item.is_dir {
+                            if render_context_menu_item(ui, "open_in_tab", "Abrir en nueva pestaña", Some("Ctrl+T"), true).clicked() {
+                                action = Some(ContextMenuAction::OpenInNewTab(item.path.clone()));
+                                close_menu = true;
+                            }
                         }
 
                         ui.separator();

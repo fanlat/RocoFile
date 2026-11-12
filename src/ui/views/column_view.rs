@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use egui::{Color32, DragAndDrop, Rect, RichText, Sense, Stroke, Ui};
-use crate::config::AppConfig;
+use crate::config::{AppConfig, SortBy};
 use crate::fs::entry::FileItem;
 use crate::fs::scanner::{read_directory, sort_items};
 use crate::fs::tags::TagManager;
@@ -10,18 +10,20 @@ use crate::ui::icons::{draw_file_icon, draw_folder_icon};
 pub struct ColumnViewAction {
     pub selected: Option<FileItem>,
     pub activated: Option<FileItem>,
+    pub open_in_new_tab: Option<PathBuf>,
     pub right_clicked: Option<FileItem>,
     pub request_preview: Option<FileItem>,
     pub empty_space_right_clicked: Option<PathBuf>,
     pub move_item: Option<(PathBuf, PathBuf)>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ColumnViewState {
     pub base_dir: PathBuf,
     pub columns: Vec<ColumnData>,
 }
 
+#[derive(Clone, Debug)]
 pub struct ColumnData {
     pub dir_path: PathBuf,
     pub items: Vec<FileItem>,
@@ -33,14 +35,15 @@ impl ColumnViewState {
         &mut self,
         current_path: &Path,
         show_hidden: bool,
-        config: &AppConfig,
+        sort_by: SortBy,
+        sort_ascending: bool,
     ) {
         if self.base_dir != current_path || self.columns.is_empty() {
             self.base_dir = current_path.to_path_buf();
             self.columns.clear();
 
             let mut items = read_directory(current_path, show_hidden);
-            sort_items(&mut items, config.sort_by, config.sort_ascending);
+            sort_items(&mut items, sort_by, sort_ascending);
 
             self.columns.push(ColumnData {
                 dir_path: current_path.to_path_buf(),
@@ -62,6 +65,7 @@ pub fn render_column_view(
     let mut action = ColumnViewAction {
         selected: None,
         activated: None,
+        open_in_new_tab: None,
         right_clicked: None,
         request_preview: None,
         empty_space_right_clicked: None,
@@ -244,6 +248,10 @@ pub fn render_column_view(
 
                                     if resp.double_clicked() {
                                         action.activated = Some(item.clone());
+                                    }
+
+                                    if resp.middle_clicked() && item.is_dir {
+                                        action.open_in_new_tab = Some(item.path.clone());
                                     }
 
                                     if resp.secondary_clicked() {
