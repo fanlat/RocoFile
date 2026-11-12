@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use egui::{Color32, Rect, RichText, Sense, Ui};
 use crate::config::AppConfig;
+use crate::fs::drives::{DriveItem, DriveKind};
 use crate::fs::tags::{TagDefinition, TagManager};
 use crate::ui::icons::draw_sidebar_icon;
 
@@ -8,6 +9,8 @@ pub struct SidebarAction {
     pub navigate_to: Option<PathBuf>,
     pub filter_by_tag: Option<String>,
     pub move_item: Option<(PathBuf, PathBuf)>,
+    pub mount_drive: Option<DriveItem>,
+    pub unmount_drive: Option<DriveItem>,
 }
 
 pub struct TagEditorModal {
@@ -36,7 +39,7 @@ impl TagEditorModal {
         self.is_new = true;
         self.tag_id.clear();
         self.name.clear();
-        self.color = [10, 132, 255]; // default blue
+        self.color = [10, 132, 255];
     }
 
     pub fn open_edit(&mut self, tag: &TagDefinition) {
@@ -74,16 +77,15 @@ impl TagEditorModal {
                 ui.add_space(8.0);
                 ui.label("Color:");
 
-                // Palette presets & custom color picker
                 ui.horizontal(|ui| {
                     let presets: [[u8; 3]; 7] = [
-                        [255, 69, 58],   // Red
-                        [255, 159, 10],  // Orange
-                        [255, 214, 10],  // Yellow
-                        [48, 209, 88],   // Green
-                        [10, 132, 255],  // Blue
-                        [191, 90, 242],  // Purple
-                        [142, 142, 147], // Gray
+                        [255, 69, 58],
+                        [255, 159, 10],
+                        [255, 214, 10],
+                        [48, 209, 88],
+                        [10, 132, 255],
+                        [191, 90, 242],
+                        [142, 142, 147],
                     ];
 
                     for p in presets {
@@ -152,6 +154,8 @@ pub fn render_sidebar(
     ui: &mut Ui,
     config: &mut AppConfig,
     tag_manager: &mut TagManager,
+    cloud_drives: &[DriveItem],
+    disk_drives: &[DriveItem],
     current_path: &Path,
     active_tag_filter: Option<&str>,
     tag_editor: &mut TagEditorModal,
@@ -160,6 +164,8 @@ pub fn render_sidebar(
         navigate_to: None,
         filter_by_tag: None,
         move_item: None,
+        mount_drive: None,
+        unmount_drive: None,
     };
 
     ui.vertical(|ui| {
@@ -196,7 +202,6 @@ pub fn render_sidebar(
 
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::click());
 
-            // Drag and drop into favorite folder
             let is_drag_target = resp.hovered() && egui::DragAndDrop::has_payload_of_type::<PathBuf>(ui.ctx());
             if is_drag_target && ui.input(|i| i.pointer.any_released()) {
                 if let Some(src) = egui::DragAndDrop::take_payload::<PathBuf>(ui.ctx()) {
@@ -216,7 +221,6 @@ pub fn render_sidebar(
                 ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12));
             }
 
-            // Draw vector icon
             let icon_rect = Rect::from_center_size(
                 egui::pos2(rect.left() + 16.0, rect.center().y),
                 egui::vec2(16.0, 16.0),
@@ -235,7 +239,6 @@ pub fn render_sidebar(
                 action.navigate_to = Some(fav.clone());
             }
 
-            // Right click allows removing from favorites if not default home
             if resp.secondary_clicked() {
                 remove_fav = Some(fav.clone());
             }
@@ -243,6 +246,195 @@ pub fn render_sidebar(
 
         if let Some(to_remove) = remove_fav {
             config.remove_favorite(&to_remove);
+        }
+
+        // Section: Nube (Cloud Drives)
+        if !cloud_drives.is_empty() {
+            ui.add_space(14.0);
+            ui.label(RichText::new("ALMACENAMIENTO EN LA NUBE").size(11.0).strong().color(Color32::from_gray(130)));
+            ui.add_space(4.0);
+
+            for drive in cloud_drives {
+                let is_active = drive.path.as_deref().map_or(false, |p| current_path == p) && active_tag_filter.is_none();
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::click());
+
+                if is_active {
+                    ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(60, 120, 220, 50));
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12));
+                }
+
+                let icon_type = match drive.kind {
+                    DriveKind::GoogleDrive => "cloud_google",
+                    DriveKind::OneDrive => "cloud_onedrive",
+                    _ => "cloud",
+                };
+
+                let icon_rect = Rect::from_center_size(
+                    egui::pos2(rect.left() + 16.0, rect.center().y),
+                    egui::vec2(16.0, 16.0),
+                );
+                draw_sidebar_icon(ui.painter(), icon_rect, icon_type, is_active);
+
+                let display_title = if drive.name.len() > 18 {
+                    format!("{}…", &drive.name[..16])
+                } else {
+                    drive.name.clone()
+                };
+
+                let label_col = if is_active {
+                    Color32::from_rgb(100, 180, 255)
+                } else if !drive.is_mounted {
+                    Color32::from_gray(160)
+                } else {
+                    Color32::from_gray(220)
+                };
+
+                ui.painter().text(
+                    egui::pos2(rect.left() + 32.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    &display_title,
+                    egui::FontId::proportional(12.5),
+                    label_col,
+                );
+
+                // Right action: Unmount or Mount button
+                if drive.is_mounted {
+                    if drive.can_unmount && resp.hovered() {
+                        let eject_rect = Rect::from_center_size(
+                            egui::pos2(rect.right() - 14.0, rect.center().y),
+                            egui::vec2(16.0, 16.0),
+                        );
+                        let eject_resp = ui.allocate_rect(eject_rect, Sense::click());
+                        ui.painter().text(
+                            eject_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "⏏",
+                            egui::FontId::proportional(13.0),
+                            Color32::from_gray(180),
+                        );
+                        if eject_resp.clicked() {
+                            action.unmount_drive = Some(drive.clone());
+                        }
+                    }
+                } else {
+                    // Small "Montar" pill
+                    let mount_rect = Rect::from_center_size(
+                        egui::pos2(rect.right() - 26.0, rect.center().y),
+                        egui::vec2(44.0, 16.0),
+                    );
+                    ui.painter().rect_filled(mount_rect, 3.0, Color32::from_rgba_unmultiplied(40, 120, 220, 50));
+                    ui.painter().text(
+                        mount_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Montar",
+                        egui::FontId::proportional(10.5),
+                        Color32::from_rgb(120, 190, 255),
+                    );
+                }
+
+                if resp.clicked() {
+                    if drive.is_mounted {
+                        if let Some(p) = &drive.path {
+                            action.navigate_to = Some(p.clone());
+                        }
+                    } else if drive.can_mount {
+                        action.mount_drive = Some(drive.clone());
+                    }
+                }
+            }
+        }
+
+        // Section: Discos y Volúmenes
+        if !disk_drives.is_empty() {
+            ui.add_space(14.0);
+            ui.label(RichText::new("DISCOS Y VOLÚMENES").size(11.0).strong().color(Color32::from_gray(130)));
+            ui.add_space(4.0);
+
+            for drive in disk_drives {
+                let is_active = drive.path.as_deref().map_or(false, |p| current_path == p) && active_tag_filter.is_none();
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::click());
+
+                if is_active {
+                    ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(60, 120, 220, 50));
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12));
+                }
+
+                let icon_type = if drive.is_mounted { "disk" } else { "disk_unmounted" };
+
+                let icon_rect = Rect::from_center_size(
+                    egui::pos2(rect.left() + 16.0, rect.center().y),
+                    egui::vec2(16.0, 16.0),
+                );
+                draw_sidebar_icon(ui.painter(), icon_rect, icon_type, is_active);
+
+                let display_title = if drive.name.len() > 18 {
+                    format!("{}…", &drive.name[..16])
+                } else {
+                    drive.name.clone()
+                };
+
+                let label_col = if is_active {
+                    Color32::from_rgb(100, 180, 255)
+                } else if !drive.is_mounted {
+                    Color32::from_gray(160)
+                } else {
+                    Color32::from_gray(220)
+                };
+
+                ui.painter().text(
+                    egui::pos2(rect.left() + 32.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    &display_title,
+                    egui::FontId::proportional(12.5),
+                    label_col,
+                );
+
+                // Right button: Eject or Mount
+                if drive.is_mounted {
+                    if drive.can_unmount && resp.hovered() {
+                        let eject_rect = Rect::from_center_size(
+                            egui::pos2(rect.right() - 14.0, rect.center().y),
+                            egui::vec2(16.0, 16.0),
+                        );
+                        let eject_resp = ui.allocate_rect(eject_rect, Sense::click());
+                        ui.painter().text(
+                            eject_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "⏏",
+                            egui::FontId::proportional(13.0),
+                            Color32::from_gray(180),
+                        );
+                        if eject_resp.clicked() {
+                            action.unmount_drive = Some(drive.clone());
+                        }
+                    }
+                } else {
+                    let mount_rect = Rect::from_center_size(
+                        egui::pos2(rect.right() - 26.0, rect.center().y),
+                        egui::vec2(44.0, 16.0),
+                    );
+                    ui.painter().rect_filled(mount_rect, 3.0, Color32::from_rgba_unmultiplied(40, 120, 220, 50));
+                    ui.painter().text(
+                        mount_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Montar",
+                        egui::FontId::proportional(10.5),
+                        Color32::from_rgb(120, 190, 255),
+                    );
+                }
+
+                if resp.clicked() {
+                    if drive.is_mounted {
+                        if let Some(p) = &drive.path {
+                            action.navigate_to = Some(p.clone());
+                        }
+                    } else if drive.can_mount {
+                        action.mount_drive = Some(drive.clone());
+                    }
+                }
+            }
         }
 
         ui.add_space(14.0);
@@ -279,7 +471,7 @@ pub fn render_sidebar(
 
         ui.add_space(14.0);
 
-        // Section: Etiquetas (Finder Color Dots) + Add Custom Tag Button!
+        // Section: Etiquetas
         ui.horizontal(|ui| {
             ui.label(RichText::new("ETIQUETAS").size(11.0).strong().color(Color32::from_gray(130)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -301,11 +493,9 @@ pub fn render_sidebar(
                 ui.painter().rect_filled(rect, 4.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12));
             }
 
-            // Colored circle
             let circle_center = egui::pos2(rect.left() + 12.0, rect.center().y);
             ui.painter().circle_filled(circle_center, 4.5, def.to_egui_color());
 
-            // Tag name
             ui.painter().text(
                 egui::pos2(rect.left() + 24.0, rect.center().y),
                 egui::Align2::LEFT_CENTER,
@@ -314,7 +504,6 @@ pub fn render_sidebar(
                 if is_tag_active { Color32::from_rgb(100, 180, 255) } else { Color32::from_gray(210) },
             );
 
-            // Edit gear icon on hover
             if resp.hovered() {
                 ui.painter().text(
                     egui::pos2(rect.right() - 10.0, rect.center().y),
@@ -326,9 +515,8 @@ pub fn render_sidebar(
             }
 
             if resp.clicked() {
-                // If clicked, toggle tag filter
                 if is_tag_active {
-                    action.filter_by_tag = Some(String::new()); // Clear filter
+                    action.filter_by_tag = Some(String::new());
                 } else {
                     action.filter_by_tag = Some(def.id.clone());
                 }

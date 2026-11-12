@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use egui::{CentralPanel, DragAndDrop, Key, Panel, Ui};
 
 use crate::config::{AppConfig, ViewMode};
+use crate::fs::drives::{DriveItem, DriveManager};
 use crate::fs::entry::{open_file_with_default_app, FileItem};
 use crate::fs::operations::{
     copy_recursively, get_unique_path, move_path, trash_path, ClipboardMode, FileClipboard,
@@ -38,6 +40,9 @@ pub struct ExplorerApp {
     pub new_folder_modal: NewFolderModal,
     pub rename_modal: RenameModal,
     pub toast: Option<NotificationToast>,
+    pub cloud_drives: Vec<DriveItem>,
+    pub disk_drives: Vec<DriveItem>,
+    pub last_drives_refresh: Instant,
 }
 
 impl ExplorerApp {
@@ -46,6 +51,8 @@ impl ExplorerApp {
         let tag_manager = TagManager::new();
         let mut dir_watcher = DirWatcher::new();
         dir_watcher.watch(&config.current_path);
+
+        let (cloud_drives, disk_drives) = DriveManager::detect();
 
         let mut app = Self {
             current_items: Vec::new(),
@@ -64,6 +71,9 @@ impl ExplorerApp {
             new_folder_modal: NewFolderModal::default(),
             rename_modal: RenameModal::default(),
             toast: None,
+            cloud_drives,
+            disk_drives,
+            last_drives_refresh: Instant::now(),
             config,
             tag_manager,
         };
@@ -134,6 +144,13 @@ impl ExplorerApp {
                 .cloned()
                 .collect()
         }
+    }
+
+    pub fn refresh_drives(&mut self) {
+        let (cloud, disks) = DriveManager::detect();
+        self.cloud_drives = cloud;
+        self.disk_drives = disks;
+        self.last_drives_refresh = Instant::now();
     }
 
     pub fn show_toast(&mut self, message: impl Into<String>, is_error: bool) {
@@ -394,7 +411,13 @@ impl eframe::App for ExplorerApp {
         // File system watcher check
         if self.dir_watcher.poll_changes() {
             self.refresh_directory();
+            self.refresh_drives();
             ctx.request_repaint();
+        }
+
+        // Periodic drives refresh (every 3 seconds)
+        if self.last_drives_refresh.elapsed() >= Duration::from_secs(3) {
+            self.refresh_drives();
         }
 
         // External Drag & Drop from OS
@@ -464,6 +487,8 @@ impl eframe::App for ExplorerApp {
                     ui,
                     &mut self.config,
                     &mut self.tag_manager,
+                    &self.cloud_drives,
+                    &self.disk_drives,
                     &current_path,
                     self.active_tag_filter.as_deref(),
                     &mut self.tag_editor,
@@ -484,6 +509,36 @@ impl eframe::App for ExplorerApp {
 
                 if let Some((src, dest)) = action.move_item {
                     self.perform_move(&src, &dest);
+                }
+
+                if let Some(drive) = action.mount_drive {
+                    match DriveManager::mount(&drive) {
+                        Ok(mounted_path) => {
+                            self.show_toast(format!("{} montado correctamente", drive.name), false);
+                            self.refresh_drives();
+                            self.navigate_to(mounted_path);
+                        }
+                        Err(err) => {
+                            self.show_toast(err, true);
+                        }
+                    }
+                }
+
+                if let Some(drive) = action.unmount_drive {
+                    let is_inside = drive.path.as_ref().map_or(false, |p| self.config.current_path.starts_with(p));
+                    match DriveManager::unmount(&drive) {
+                        Ok(()) => {
+                            self.show_toast(format!("{} desmontado", drive.name), false);
+                            self.refresh_drives();
+                            if is_inside {
+                                let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+                                self.navigate_to(home);
+                            }
+                        }
+                        Err(err) => {
+                            self.show_toast(err, true);
+                        }
+                    }
                 }
             });
 

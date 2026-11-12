@@ -1,0 +1,406 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use serde::Deserialize;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum DriveKind {
+    GoogleDrive,
+    OneDrive,
+    LocalDisk,
+    MountedPartition,
+    UnmountedPartition,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct DriveItem {
+    pub id: String,
+    pub name: String,
+    pub kind: DriveKind,
+    pub path: Option<PathBuf>,
+    pub device_path: Option<String>,
+    pub activation_uri: Option<String>,
+    pub size_desc: String,
+    pub fs_type: String,
+    pub is_mounted: bool,
+    pub can_mount: bool,
+    pub can_unmount: bool,
+}
+
+#[derive(Deserialize, Default, Clone)]
+struct LsblkOutput {
+    blockdevices: Vec<LsblkDevice>,
+}
+
+#[derive(Deserialize, Default, Clone)]
+struct LsblkDevice {
+    name: String,
+    label: Option<String>,
+    fstype: Option<String>,
+    size: Option<String>,
+    mountpoints: Option<Vec<Option<String>>>,
+    model: Option<String>,
+    path: Option<String>,
+    children: Option<Vec<LsblkDevice>>,
+}
+
+pub struct DriveManager;
+
+impl DriveManager {
+    /// Detects all cloud drives and storage disks/partitions
+    pub fn detect() -> (Vec<DriveItem>, Vec<DriveItem>) {
+        let cloud = Self::detect_cloud();
+        let disks = Self::detect_disks();
+        (cloud, disks)
+    }
+
+    fn find_gvfs_onedrive_path() -> Option<PathBuf> {
+        let run_user = Path::new("/run/user");
+        if let Ok(entries) = std::fs::read_dir(run_user) {
+            for entry in entries.flatten() {
+                let gvfs = entry.path().join("gvfs");
+                if gvfs.exists() {
+                    if let Ok(g_entries) = std::fs::read_dir(&gvfs) {
+                        for g in g_entries.flatten() {
+                            let name = g.file_name().to_string_lossy().to_string();
+                            if name.starts_with("onedrive") {
+                                return Some(g.path());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn find_gvfs_gdrive_path() -> Option<PathBuf> {
+        let run_user = Path::new("/run/user");
+        if let Ok(entries) = std::fs::read_dir(run_user) {
+            for entry in entries.flatten() {
+                let gvfs = entry.path().join("gvfs");
+                if gvfs.exists() {
+                    if let Ok(g_entries) = std::fs::read_dir(&gvfs) {
+                        for g in g_entries.flatten() {
+                            let name = g.file_name().to_string_lossy().to_string();
+                            if name.starts_with("google-drive") {
+                                return Some(g.path());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn detect_cloud() -> Vec<DriveItem> {
+        let mut items = Vec::new();
+
+        // 1. Google Drive
+        let mut gdrive_found = false;
+        if let Some(gvfs_path) = Self::find_gvfs_gdrive_path() {
+            items.push(DriveItem {
+                id: "gdrive_gvfs".to_string(),
+                name: "Google Drive".to_string(),
+                kind: DriveKind::GoogleDrive,
+                path: Some(gvfs_path),
+                device_path: None,
+                activation_uri: None,
+                size_desc: "Nube".to_string(),
+                fs_type: "gvfs".to_string(),
+                is_mounted: true,
+                can_mount: false,
+                can_unmount: true,
+            });
+            gdrive_found = true;
+        }
+
+        if !gdrive_found {
+            if let Some(home) = dirs::home_dir() {
+                let local_gdrive = home.join("GoogleDrive");
+                if local_gdrive.exists() {
+                    items.push(DriveItem {
+                        id: "gdrive_local".to_string(),
+                        name: "Google Drive".to_string(),
+                        kind: DriveKind::GoogleDrive,
+                        path: Some(local_gdrive),
+                        device_path: None,
+                        activation_uri: None,
+                        size_desc: "Sincronizado".to_string(),
+                        fs_type: "drive".to_string(),
+                        is_mounted: true,
+                        can_mount: false,
+                        can_unmount: false,
+                    });
+                }
+            }
+        }
+
+        // 2. OneDrive
+        // Check gio mount -l for GOA volumes or onedrive activation uri
+        let mut onedrive_uri = None;
+        let mut onedrive_label = "OneDrive".to_string();
+
+        if let Ok(output) = Command::new("gio").args(["mount", "-l", "-i"]).output() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            for line in text.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("activation_root=onedrive://") || trimmed.starts_with("uuid=onedrive://") {
+                    let uri = trimmed.split('=').nth(1).unwrap_or("").to_string();
+                    if !uri.is_empty() {
+                        onedrive_uri = Some(uri.clone());
+                        if let Some(at_idx) = uri.find('@') {
+                            let user_part = &uri[11..at_idx]; // onedrive://<user>@...
+                            let host_part = uri[at_idx + 1..].trim_end_matches('/');
+                            onedrive_label = format!("OneDrive ({}@{})", user_part, host_part);
+                        }
+                    }
+                }
+            }
+        }
+
+        let gvfs_onedrive = Self::find_gvfs_onedrive_path();
+
+        if let Some(path) = gvfs_onedrive {
+            items.push(DriveItem {
+                id: "onedrive_mounted".to_string(),
+                name: onedrive_label,
+                kind: DriveKind::OneDrive,
+                path: Some(path),
+                device_path: None,
+                activation_uri: onedrive_uri,
+                size_desc: "Conectado".to_string(),
+                fs_type: "onedrive".to_string(),
+                is_mounted: true,
+                can_mount: false,
+                can_unmount: true,
+            });
+        } else if let Some(uri) = onedrive_uri {
+            items.push(DriveItem {
+                id: "onedrive_unmounted".to_string(),
+                name: onedrive_label,
+                kind: DriveKind::OneDrive,
+                path: None,
+                device_path: None,
+                activation_uri: Some(uri),
+                size_desc: "Por montar".to_string(),
+                fs_type: "onedrive".to_string(),
+                is_mounted: false,
+                can_mount: true,
+                can_unmount: false,
+            });
+        } else if let Some(home) = dirs::home_dir() {
+            let local_onedrive = home.join("OneDrive");
+            if local_onedrive.exists() {
+                items.push(DriveItem {
+                    id: "onedrive_local".to_string(),
+                    name: "OneDrive".to_string(),
+                    kind: DriveKind::OneDrive,
+                    path: Some(local_onedrive),
+                    device_path: None,
+                    activation_uri: None,
+                    size_desc: "Carpeta local".to_string(),
+                    fs_type: "onedrive".to_string(),
+                    is_mounted: true,
+                    can_mount: false,
+                    can_unmount: false,
+                });
+            }
+        }
+
+        items
+    }
+
+    fn detect_disks() -> Vec<DriveItem> {
+        let mut items = Vec::new();
+
+        let output = match Command::new("lsblk")
+            .args(["-J", "-o", "NAME,LABEL,FSTYPE,SIZE,MOUNTPOINTS,UUID,MODEL,PATH"])
+            .output()
+        {
+            Ok(o) => o,
+            Err(_) => return items,
+        };
+
+        let lsblk: LsblkOutput = match serde_json::from_slice(&output.stdout) {
+            Ok(j) => j,
+            Err(_) => return items,
+        };
+
+        for dev in lsblk.blockdevices {
+            if dev.name.starts_with("loop") || dev.name.starts_with("zram") {
+                continue;
+            }
+
+            let model = dev.model.clone().unwrap_or_default();
+            let children = dev.children.clone().unwrap_or_else(|| vec![dev]);
+
+            for child in children {
+                let fstype = child.fstype.unwrap_or_default();
+                if fstype.is_empty() || fstype == "swap" {
+                    continue;
+                }
+
+                let mountpoints: Vec<String> = child
+                    .mountpoints
+                    .unwrap_or_default()
+                    .into_iter()
+                    .flatten()
+                    .filter(|m| !m.is_empty())
+                    .collect();
+
+                // Skip /boot and /boot/efi system partitions for a clean UX
+                if mountpoints.iter().any(|m| m == "/boot" || m == "/boot/efi") {
+                    continue;
+                }
+
+                let is_root_or_home = mountpoints.iter().any(|m| m == "/" || m == "/home");
+                let size = child.size.unwrap_or_default();
+                let label = child.label.unwrap_or_default();
+                let dev_path = child.path.unwrap_or_else(|| format!("/dev/{}", child.name));
+
+                let is_mounted = !mountpoints.is_empty();
+
+                let (display_name, can_unmount, target_path) = if is_mounted {
+                    let first_mp = mountpoints[0].clone();
+                    let name = if !label.is_empty() {
+                        label
+                    } else if is_root_or_home {
+                        if !model.is_empty() {
+                            format!("Disco Sistema ({})", model)
+                        } else {
+                            "Disco Sistema".to_string()
+                        }
+                    } else if !model.is_empty() {
+                        format!("{} ({})", model, size)
+                    } else {
+                        format!("Volumen {} ({})", child.name, size)
+                    };
+
+                    (name, !is_root_or_home, Some(PathBuf::from(first_mp)))
+                } else {
+                    let name = if !label.is_empty() {
+                        format!("{} ({})", label, size)
+                    } else if !model.is_empty() {
+                        format!("{} ({})", model, size)
+                    } else {
+                        format!("Disco {} ({})", child.name, size)
+                    };
+
+                    (name, false, None)
+                };
+
+                let kind = if is_mounted {
+                    DriveKind::MountedPartition
+                } else {
+                    DriveKind::UnmountedPartition
+                };
+
+                items.push(DriveItem {
+                    id: dev_path.clone(),
+                    name: display_name,
+                    kind,
+                    path: target_path,
+                    device_path: Some(dev_path),
+                    activation_uri: None,
+                    size_desc: size,
+                    fs_type: fstype,
+                    is_mounted,
+                    can_mount: !is_mounted,
+                    can_unmount,
+                });
+            }
+        }
+
+        items
+    }
+
+    /// Mounts a partition or cloud drive, returning the mounted PathBuf on success
+    pub fn mount(item: &DriveItem) -> Result<PathBuf, String> {
+        if let Some(uri) = &item.activation_uri {
+            let output = Command::new("gio")
+                .args(["mount", uri])
+                .output()
+                .map_err(|e| format!("Error al ejecutar gio mount: {}", e))?;
+
+            if !output.status.success() {
+                let err = String::from_utf8_lossy(&output.stderr);
+                if !err.is_empty() {
+                    return Err(format!("Fallo al montar {}: {}", item.name, err.trim()));
+                }
+            }
+
+            // Look for gvfs folder
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if let Some(p) = Self::find_gvfs_onedrive_path() {
+                return Ok(p);
+            }
+            if let Some(p) = Self::find_gvfs_gdrive_path() {
+                return Ok(p);
+            }
+            return Err("Montado, pero no se encontró la ruta en GVFS".to_string());
+        }
+
+        if let Some(dev) = &item.device_path {
+            let output = Command::new("udisksctl")
+                .args(["mount", "-b", dev])
+                .output()
+                .map_err(|e| format!("Error al ejecutar udisksctl: {}", e))?;
+
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+
+            if !output.status.success() {
+                return Err(format!("Error al montar {}: {}", item.name, stderr.trim()));
+            }
+
+            // Parse: "Mounted /dev/... at /run/media/..."
+            if let Some(idx) = stdout.find(" at ") {
+                let mp = stdout[idx + 4..].trim().trim_end_matches('.');
+                return Ok(PathBuf::from(mp));
+            }
+
+            return Err("Montado correctamente, ruta desconocida".to_string());
+        }
+
+        Err("No hay dispositivo ni URI para montar".to_string())
+    }
+
+    /// Unmounts a partition or cloud drive
+    pub fn unmount(item: &DriveItem) -> Result<(), String> {
+        if let Some(uri) = &item.activation_uri {
+            let _ = Command::new("gio").args(["mount", "-u", uri]).output();
+            return Ok(());
+        }
+
+        if let Some(dev) = &item.device_path {
+            let output = Command::new("udisksctl")
+                .args(["unmount", "-b", dev])
+                .output()
+                .map_err(|e| format!("Error al desmontar: {}", e))?;
+
+            if !output.status.success() {
+                let err = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("Error: {}", err.trim()));
+            }
+            return Ok(());
+        }
+
+        if let Some(path) = &item.path {
+            let output = Command::new("gio")
+                .args(["mount", "-u", &path.to_string_lossy()])
+                .output()
+                .map_err(|e| format!("Error al desmontar: {}", e))?;
+
+            if !output.status.success() {
+                let err = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("Error: {}", err.trim()));
+            }
+            return Ok(());
+        }
+
+        Err("No se puede desmontar".to_string())
+    }
+}

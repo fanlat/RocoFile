@@ -279,6 +279,41 @@ pub fn draw_sidebar_icon(painter: &Painter, rect: Rect, icon_type: &str, active:
             painter.rect_stroke(d_rect, 2.0, Stroke::new(1.5, color), egui::StrokeKind::Inside);
             painter.circle_filled(d_rect.right_center() + egui::vec2(-size * 0.3, 0.0), 1.5, color);
         }
+        "cloud" | "cloud_google" | "cloud_onedrive" => {
+            // Stylized cloud
+            let c_col = if icon_type == "cloud_google" {
+                Color32::from_rgb(66, 133, 244)
+            } else if icon_type == "cloud_onedrive" {
+                Color32::from_rgb(0, 120, 212)
+            } else {
+                color
+            };
+            let c1 = center + egui::vec2(-size * 0.25, size * 0.1);
+            let c2 = center + egui::vec2(0.0, -size * 0.15);
+            let c3 = center + egui::vec2(size * 0.25, size * 0.1);
+            painter.circle_filled(c1, size * 0.3, c_col);
+            painter.circle_filled(c2, size * 0.38, c_col);
+            painter.circle_filled(c3, size * 0.28, c_col);
+            let base_rect = Rect::from_min_max(center + egui::vec2(-size * 0.4, size * 0.0), center + egui::vec2(size * 0.4, size * 0.35));
+            painter.rect_filled(base_rect, 2.0, c_col);
+        }
+        "disk" => {
+            // HDD / Drive icon
+            let d_rect = Rect::from_center_size(center, egui::vec2(size * 1.3, size * 0.85));
+            painter.rect_filled(d_rect, 2.0, Color32::from_rgba_unmultiplied(80, 120, 160, 40));
+            painter.rect_stroke(d_rect, 2.0, Stroke::new(1.4, color), egui::StrokeKind::Inside);
+            // Drive platter indicator
+            painter.circle_filled(d_rect.left_center() + egui::vec2(size * 0.35, 0.0), 2.5, color);
+            // Activity LED dot
+            painter.circle_filled(d_rect.right_center() + egui::vec2(-size * 0.25, 0.0), 1.5, Color32::from_rgb(50, 215, 75));
+        }
+        "disk_unmounted" => {
+            let d_rect = Rect::from_center_size(center, egui::vec2(size * 1.3, size * 0.85));
+            painter.rect_stroke(d_rect, 2.0, Stroke::new(1.2, Color32::from_gray(130)), egui::StrokeKind::Inside);
+            painter.circle_stroke(d_rect.left_center() + egui::vec2(size * 0.35, 0.0), 2.2, Stroke::new(1.0, Color32::from_gray(130)));
+            // Small orange unmounted dot
+            painter.circle_filled(d_rect.right_center() + egui::vec2(-size * 0.25, 0.0), 1.5, Color32::from_rgb(255, 160, 40));
+        }
         _ => {
             draw_folder_icon(painter, rect);
         }
@@ -405,8 +440,177 @@ pub fn draw_topbar_button(
                 Stroke::new(1.8, Color32::from_rgb(255, 100, 100)),
             );
         }
+        "new_folder" => {
+            // Folder icon with plus badge
+            let f_w = 14.0;
+            let f_h = 10.0;
+            let f_rect = Rect::from_center_size(center + egui::vec2(-1.5, 0.5), egui::vec2(f_w, f_h));
+            // Folder tab
+            let tab = Rect::from_min_max(
+                f_rect.left_top() + egui::vec2(0.0, -2.5),
+                f_rect.left_top() + egui::vec2(5.5, 0.0),
+            );
+            painter.rect_filled(tab, 1.0, color);
+            painter.rect_stroke(f_rect, 1.5, Stroke::new(1.4, color), egui::StrokeKind::Inside);
+
+            // Plus badge
+            let plus_c = center + egui::vec2(5.0, 3.5);
+            painter.circle_filled(plus_c, 4.0, Color32::from_rgb(10, 132, 255));
+            painter.line_segment([plus_c + egui::vec2(-2.2, 0.0), plus_c + egui::vec2(2.2, 0.0)], Stroke::new(1.4, Color32::WHITE));
+            painter.line_segment([plus_c + egui::vec2(0.0, -2.2), plus_c + egui::vec2(0.0, 2.2)], Stroke::new(1.4, Color32::WHITE));
+        }
         _ => {}
     }
 
     resp.on_hover_text(tooltip)
 }
+
+pub fn render_context_menu_item(
+    ui: &mut Ui,
+    icon_type: &str,
+    label: &str,
+    shortcut: Option<&str>,
+    enabled: bool,
+) -> Response {
+    let height = 24.0;
+    let width = ui.available_width().max(200.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
+
+    let painter = ui.painter();
+
+    if enabled && resp.hovered() {
+        painter.rect_filled(rect, 4.0, Color32::from_rgba_unmultiplied(60, 120, 220, 60));
+    }
+
+    let icon_color = if !enabled {
+        Color32::from_gray(90)
+    } else if resp.hovered() {
+        Color32::from_rgb(120, 190, 255)
+    } else {
+        Color32::from_gray(200)
+    };
+
+    let text_color = if !enabled {
+        Color32::from_gray(100)
+    } else if resp.hovered() {
+        Color32::WHITE
+    } else {
+        Color32::from_gray(220)
+    };
+
+    // Draw vector icon in 16x16 box on the left
+    let ic = egui::pos2(rect.left() + 13.0, rect.center().y);
+
+    match icon_type {
+        "preview" => {
+            // Eye icon
+            let eye_w = 6.0;
+            let eye_h = 3.5;
+            painter.line_segment([ic + egui::vec2(-eye_w, 0.0), ic + egui::vec2(0.0, -eye_h)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(0.0, -eye_h), ic + egui::vec2(eye_w, 0.0)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(-eye_w, 0.0), ic + egui::vec2(0.0, eye_h)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(0.0, eye_h), ic + egui::vec2(eye_w, 0.0)], Stroke::new(1.3, icon_color));
+            painter.circle_filled(ic, 1.8, icon_color);
+        }
+        "open" => {
+            // Right play triangle
+            let p1 = ic + egui::vec2(-3.5, -4.5);
+            let p2 = ic + egui::vec2(-3.5, 4.5);
+            let p3 = ic + egui::vec2(4.5, 0.0);
+            painter.add(egui::Shape::convex_polygon(vec![p1, p2, p3], icon_color, Stroke::NONE));
+        }
+        "cut" => {
+            // Scissors
+            painter.circle_stroke(ic + egui::vec2(-3.0, 3.0), 2.2, Stroke::new(1.2, icon_color));
+            painter.circle_stroke(ic + egui::vec2(-3.0, -3.0), 2.2, Stroke::new(1.2, icon_color));
+            painter.line_segment([ic + egui::vec2(-1.5, -2.0), ic + egui::vec2(4.5, 3.5)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(-1.5, 2.0), ic + egui::vec2(4.5, -3.5)], Stroke::new(1.3, icon_color));
+        }
+        "copy" => {
+            // Double stacked documents
+            let r1 = Rect::from_center_size(ic + egui::vec2(-1.5, -1.5), egui::vec2(7.5, 9.0));
+            painter.rect_stroke(r1, 1.0, Stroke::new(1.1, icon_color), egui::StrokeKind::Inside);
+            let r2 = Rect::from_center_size(ic + egui::vec2(1.5, 1.5), egui::vec2(7.5, 9.0));
+            painter.rect_filled(r2, 1.0, Color32::from_rgb(30, 32, 40));
+            painter.rect_stroke(r2, 1.0, Stroke::new(1.3, icon_color), egui::StrokeKind::Inside);
+        }
+        "copy_path" => {
+            // Link chain
+            painter.line_segment([ic + egui::vec2(-4.0, -2.5), ic + egui::vec2(2.5, 3.5)], Stroke::new(1.4, icon_color));
+            painter.circle_stroke(ic + egui::vec2(-2.5, -1.5), 2.5, Stroke::new(1.2, icon_color));
+            painter.circle_stroke(ic + egui::vec2(1.5, 2.0), 2.5, Stroke::new(1.2, icon_color));
+        }
+        "paste" => {
+            // Clipboard with down arrow
+            let clip = Rect::from_center_size(ic + egui::vec2(0.0, 0.5), egui::vec2(8.5, 10.5));
+            painter.rect_stroke(clip, 1.0, Stroke::new(1.2, icon_color), egui::StrokeKind::Inside);
+            let top_tab = Rect::from_center_size(ic + egui::vec2(0.0, -5.0), egui::vec2(4.5, 2.0));
+            painter.rect_filled(top_tab, 1.0, icon_color);
+            // Small down arrow
+            painter.line_segment([ic + egui::vec2(0.0, -2.0), ic + egui::vec2(0.0, 3.0)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(-2.0, 1.0), ic + egui::vec2(0.0, 3.0)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(2.0, 1.0), ic + egui::vec2(0.0, 3.0)], Stroke::new(1.3, icon_color));
+        }
+        "rename" => {
+            // Pencil
+            painter.line_segment([ic + egui::vec2(-4.0, 4.0), ic + egui::vec2(3.5, -3.5)], Stroke::new(1.8, icon_color));
+            painter.circle_filled(ic + egui::vec2(4.5, -4.5), 1.5, icon_color);
+        }
+        "trash" => {
+            // Trash bin
+            let bin = Rect::from_center_size(ic + egui::vec2(0.0, 1.5), egui::vec2(7.5, 8.5));
+            painter.rect_stroke(bin, 1.0, Stroke::new(1.2, Color32::from_rgb(255, 90, 90)), egui::StrokeKind::Inside);
+            // Lid
+            painter.line_segment([ic + egui::vec2(-5.0, -3.5), ic + egui::vec2(5.0, -3.5)], Stroke::new(1.4, Color32::from_rgb(255, 90, 90)));
+            painter.line_segment([ic + egui::vec2(-1.5, -5.0), ic + egui::vec2(1.5, -5.0)], Stroke::new(1.2, Color32::from_rgb(255, 90, 90)));
+        }
+        "favorite" => {
+            // Star
+            let st_col = Color32::from_rgb(255, 204, 0);
+            painter.circle_filled(ic, 3.5, st_col);
+        }
+        "new_folder" => {
+            let f_rect = Rect::from_center_size(ic + egui::vec2(-1.0, 0.5), egui::vec2(10.0, 8.0));
+            painter.rect_stroke(f_rect, 1.0, Stroke::new(1.2, icon_color), egui::StrokeKind::Inside);
+            let tab = Rect::from_min_max(f_rect.left_top() + egui::vec2(0.0, -2.0), f_rect.left_top() + egui::vec2(4.0, 0.0));
+            painter.rect_filled(tab, 0.5, icon_color);
+            // Plus
+            painter.line_segment([ic + egui::vec2(3.0, 2.0), ic + egui::vec2(3.0, 6.0)], Stroke::new(1.3, Color32::from_rgb(10, 132, 255)));
+            painter.line_segment([ic + egui::vec2(1.0, 4.0), ic + egui::vec2(5.0, 4.0)], Stroke::new(1.3, Color32::from_rgb(10, 132, 255)));
+        }
+        "refresh" => {
+            // Circular arrow
+            painter.circle_stroke(ic, 4.0, Stroke::new(1.2, icon_color));
+            painter.line_segment([ic + egui::vec2(3.0, -4.5), ic + egui::vec2(5.5, -2.0)], Stroke::new(1.3, icon_color));
+        }
+        "remove_tags" => {
+            // Cross X
+            painter.line_segment([ic + egui::vec2(-3.5, -3.5), ic + egui::vec2(3.5, 3.5)], Stroke::new(1.4, icon_color));
+            painter.line_segment([ic + egui::vec2(-3.5, 3.5), ic + egui::vec2(3.5, -3.5)], Stroke::new(1.4, icon_color));
+        }
+        _ => {}
+    }
+
+    // Label
+    painter.text(
+        egui::pos2(rect.left() + 27.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(12.5),
+        text_color,
+    );
+
+    // Shortcut
+    if let Some(sc) = shortcut {
+        painter.text(
+            egui::pos2(rect.right() - 8.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            sc,
+            egui::FontId::proportional(11.0),
+            Color32::from_gray(120),
+        );
+    }
+
+    resp
+}
+

@@ -106,4 +106,18 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&temp);
     }
+
+    #[test]
+    fn test_drive_manager_detect() {
+        let (cloud, disks) = crate::fs::drives::DriveManager::detect();
+        // Disks should detect at least the system disk
+        assert!(!disks.is_empty(), "Should detect at least one disk");
+        // Check that any detected item has a name
+        for d in &disks {
+            assert!(!d.name.is_empty());
+        }
+        for c in &cloud {
+            assert!(!c.name.is_empty());
+        }
+    }
 }

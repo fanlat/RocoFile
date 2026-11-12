@@ -99,7 +99,8 @@ pub fn render_topbar(
             ui.add_space(4.0);
 
             // New folder button
-            if ui.button(RichText::new("📁+").size(14.0)).on_hover_text("Nueva carpeta (Ctrl+Shift+N)").clicked() {
+            let new_folder_resp = draw_topbar_button(ui, "new_folder", false, "Nueva carpeta (Ctrl+Shift+N)");
+            if new_folder_resp.clicked() {
                 action.new_folder = true;
             }
 
