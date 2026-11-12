@@ -1,5 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,7 +142,6 @@ impl DriveManager {
         }
 
         // 2. OneDrive
-        // Check gio mount -l for GOA volumes or onedrive activation uri
         let mut onedrive_uri = None;
         let mut onedrive_label = "OneDrive".to_string();
 
@@ -148,13 +150,16 @@ impl DriveManager {
             for line in text.lines() {
                 let trimmed = line.trim();
                 if trimmed.starts_with("activation_root=onedrive://") || trimmed.starts_with("uuid=onedrive://") {
-                    let uri = trimmed.split('=').nth(1).unwrap_or("").to_string();
-                    if !uri.is_empty() {
-                        onedrive_uri = Some(uri.clone());
-                        if let Some(at_idx) = uri.find('@') {
-                            let user_part = &uri[11..at_idx]; // onedrive://<user>@...
-                            let host_part = uri[at_idx + 1..].trim_end_matches('/');
-                            onedrive_label = format!("OneDrive ({}@{})", user_part, host_part);
+                    if let Some(uri) = trimmed.split('=').nth(1) {
+                        let uri_str = uri.trim().to_string();
+                        if !uri_str.is_empty() {
+                            onedrive_uri = Some(uri_str.clone());
+                            if let Some(rest) = uri_str.strip_prefix("onedrive://") {
+                                if let Some((user, host)) = rest.split_once('@') {
+                                    let host_clean = host.trim_end_matches('/');
+                                    onedrive_label = format!("OneDrive ({}@{})", user, host_clean);
+                                }
+                            }
                         }
                     }
                 }
@@ -332,8 +337,7 @@ impl DriveManager {
                 }
             }
 
-            // Look for gvfs folder
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(300));
             if let Some(p) = Self::find_gvfs_onedrive_path() {
                 return Ok(p);
             }
@@ -356,7 +360,6 @@ impl DriveManager {
                 return Err(format!("Error al montar {}: {}", item.name, stderr.trim()));
             }
 
-            // Parse: "Mounted /dev/... at /run/media/..."
             if let Some(idx) = stdout.find(" at ") {
                 let mp = stdout[idx + 4..].trim().trim_end_matches('.');
                 return Ok(PathBuf::from(mp));
@@ -402,5 +405,154 @@ impl DriveManager {
         }
 
         Err("No se puede desmontar".to_string())
+    }
+}
+
+/// Asynchronous wrapper for non-blocking background detection & mounting
+pub struct AsyncDriveManager {
+    detect_rx: Receiver<(Vec<DriveItem>, Vec<DriveItem>)>,
+    detect_tx: Sender<()>,
+    mount_rx: Receiver<Result<(DriveItem, PathBuf), (DriveItem, String)>>,
+    mount_tx: Sender<DriveItem>,
+    unmount_rx: Receiver<Result<DriveItem, (DriveItem, String)>>,
+    unmount_tx: Sender<DriveItem>,
+    pub cloud_drives: Vec<DriveItem>,
+    pub disk_drives: Vec<DriveItem>,
+    last_detect: Instant,
+}
+
+impl AsyncDriveManager {
+    pub fn new() -> Self {
+        let (detect_res_tx, detect_rx) = channel();
+        let (detect_tx, detect_req_rx) = channel::<()>();
+
+        let (mount_res_tx, mount_rx) = channel();
+        let (mount_tx, mount_req_rx) = channel::<DriveItem>();
+
+        let (unmount_res_tx, unmount_rx) = channel();
+        let (unmount_tx, unmount_req_rx) = channel::<DriveItem>();
+
+        // Background worker thread for detection
+        let d_res_tx = detect_res_tx.clone();
+        thread::spawn(move || {
+            loop {
+                let res = DriveManager::detect();
+                let _ = d_res_tx.send(res);
+
+                // Wait for explicit request or timeout (5 seconds)
+                match detect_req_rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(_) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        });
+
+        // Background worker thread for mount/unmount
+        let m_res_tx = mount_res_tx.clone();
+        let u_res_tx = unmount_res_tx.clone();
+        let d_trigger = detect_tx.clone();
+
+        thread::spawn(move || {
+            loop {
+                // Check mount requests
+                if let Ok(item) = mount_req_rx.try_recv() {
+                    let item_clone = item.clone();
+                    let res = DriveManager::mount(&item);
+                    match res {
+                        Ok(p) => {
+                            let _ = m_res_tx.send(Ok((item_clone, p)));
+                            let _ = d_trigger.send(());
+                        }
+                        Err(e) => {
+                            let _ = m_res_tx.send(Err((item_clone, e)));
+                        }
+                    }
+                }
+
+                // Check unmount requests
+                if let Ok(item) = unmount_req_rx.try_recv() {
+                    let item_clone = item.clone();
+                    let res = DriveManager::unmount(&item);
+                    match res {
+                        Ok(()) => {
+                            let _ = u_res_tx.send(Ok(item_clone));
+                            let _ = d_trigger.send(());
+                        }
+                        Err(e) => {
+                            let _ = u_res_tx.send(Err((item_clone, e)));
+                        }
+                    }
+                }
+
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+
+        Self {
+            detect_rx,
+            detect_tx,
+            mount_rx,
+            mount_tx,
+            unmount_rx,
+            unmount_tx,
+            cloud_drives: Vec::new(),
+            disk_drives: Vec::new(),
+            last_detect: Instant::now(),
+        }
+    }
+
+    pub fn trigger_detect(&self) {
+        let _ = self.detect_tx.send(());
+    }
+
+    pub fn request_mount(&self, item: DriveItem) {
+        let _ = self.mount_tx.send(item);
+    }
+
+    pub fn request_unmount(&self, item: DriveItem) {
+        let _ = self.unmount_tx.send(item);
+    }
+
+    pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> (Option<(DriveItem, PathBuf)>, Option<DriveItem>, Option<String>) {
+        let mut mounted = None;
+        let mut unmounted = None;
+        let mut error = None;
+
+        while let Ok((cloud, disks)) = self.detect_rx.try_recv() {
+            self.cloud_drives = cloud;
+            self.disk_drives = disks;
+            self.last_detect = Instant::now();
+            ctx.request_repaint();
+        }
+
+        while let Ok(res) = self.mount_rx.try_recv() {
+            match res {
+                Ok((item, path)) => {
+                    mounted = Some((item, path));
+                }
+                Err((_item, err)) => {
+                    error = Some(err);
+                }
+            }
+            ctx.request_repaint();
+        }
+
+        while let Ok(res) = self.unmount_rx.try_recv() {
+            match res {
+                Ok(item) => {
+                    unmounted = Some(item);
+                }
+                Err((_item, err)) => {
+                    error = Some(err);
+                }
+            }
+            ctx.request_repaint();
+        }
+
+        (mounted, unmounted, error)
     }
 }
