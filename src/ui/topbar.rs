@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use egui::{Color32, RichText, Ui};
+use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui};
 use crate::config::{AppConfig, ViewMode};
 use crate::ui::icons::draw_topbar_button;
 
@@ -88,11 +88,8 @@ pub fn render_topbar(
             });
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Search input
-            ui.add_sized(
-                [140.0, 24.0],
-                egui::TextEdit::singleline(search_query).hint_text("🔍 Buscar..."),
-            );
+            // Search input with vector magnifying glass icon & clear button
+            render_search_input(ui, search_query);
 
             ui.add_space(4.0);
             ui.separator();
@@ -155,4 +152,99 @@ pub fn render_topbar(
     });
 
     action
+}
+
+fn render_search_input(ui: &mut Ui, search_query: &mut String) {
+    let box_width = 160.0;
+    let box_height = 24.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(box_width, box_height), Sense::click());
+
+    let text_id = egui::Id::unique("topbar_search_input");
+    let is_focused = ui.ctx().memory(|m| m.has_focus(text_id));
+
+    // Outer background and border
+    let bg_color = if is_focused {
+        Color32::from_rgb(26, 28, 36)
+    } else if resp.hovered() {
+        Color32::from_rgb(24, 26, 32)
+    } else {
+        Color32::from_rgb(19, 21, 26)
+    };
+
+    let stroke = if is_focused {
+        Stroke::new(1.2, Color32::from_rgb(90, 160, 255))
+    } else if resp.hovered() {
+        Stroke::new(1.0, Color32::from_white_alpha(35))
+    } else {
+        Stroke::new(1.0, Color32::from_white_alpha(20))
+    };
+
+    ui.painter().rect_filled(rect, CornerRadius::same(5), bg_color);
+    ui.painter().rect_stroke(rect, CornerRadius::same(5), stroke, egui::StrokeKind::Inside);
+
+    // Magnifying glass vector icon
+    let icon_col = if is_focused {
+        Color32::from_rgb(110, 180, 255)
+    } else {
+        Color32::from_gray(155)
+    };
+    let mc = egui::pos2(rect.left() + 12.0, rect.center().y - 0.5);
+    let r = 3.6;
+    ui.painter().circle_stroke(mc, r, Stroke::new(1.3, icon_col));
+    let handle_start = mc + egui::vec2(2.4, 2.4);
+    let handle_end = mc + egui::vec2(5.4, 5.4);
+    ui.painter().line_segment([handle_start, handle_end], Stroke::new(1.6, icon_col));
+
+    // Calculate text edit area
+    let has_clear = !search_query.is_empty();
+    let text_left = rect.left() + 24.0;
+    let text_right = if has_clear { rect.right() - 20.0 } else { rect.right() - 6.0 };
+    let text_rect = Rect::from_min_max(
+        egui::pos2(text_left, rect.top() + 1.0),
+        egui::pos2(text_right, rect.bottom() - 1.0),
+    );
+
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(text_rect));
+    let text_resp = child.add(
+        egui::TextEdit::singleline(search_query)
+            .id(text_id)
+            .frame(egui::Frame::NONE)
+            .hint_text("Buscar...")
+            .font(egui::FontId::proportional(12.5))
+            .text_color(Color32::WHITE),
+    );
+
+    if resp.clicked() && !is_focused {
+        text_resp.request_focus();
+    }
+
+    // Clear button '×' if has text
+    if has_clear {
+        let clear_center = egui::pos2(rect.right() - 11.0, rect.center().y);
+        let clear_rect = Rect::from_center_size(clear_center, egui::vec2(14.0, 14.0));
+        let clear_hovered = ui.input(|i| {
+            i.pointer.hover_pos().map_or(false, |p| clear_rect.contains(p))
+        });
+
+        let (x_bg, x_col) = if clear_hovered {
+            (Color32::from_white_alpha(40), Color32::WHITE)
+        } else {
+            (Color32::from_white_alpha(15), Color32::from_gray(180))
+        };
+        ui.painter().circle_filled(clear_center, 6.0, x_bg);
+
+        let d = 2.2;
+        ui.painter().line_segment(
+            [clear_center + egui::vec2(-d, -d), clear_center + egui::vec2(d, d)],
+            Stroke::new(1.2, x_col),
+        );
+        ui.painter().line_segment(
+            [clear_center + egui::vec2(-d, d), clear_center + egui::vec2(d, -d)],
+            Stroke::new(1.2, x_col),
+        );
+
+        if ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary)) && clear_hovered {
+            search_query.clear();
+        }
+    }
 }
