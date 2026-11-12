@@ -1234,25 +1234,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "explorer"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dirs",
- "eframe",
- "egui",
- "egui_extras",
- "image",
- "notify",
- "quick-xml 0.42.0",
- "serde",
- "serde_json",
- "tobj",
- "trash",
- "zip",
-]
-
-[[package]]
 name = "exr"
 version = "1.74.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3391,6 +3372,25 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rocofile"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "eframe",
+ "egui",
+ "egui_extras",
+ "image",
+ "notify",
+ "quick-xml 0.42.0",
+ "serde",
+ "serde_json",
+ "tobj",
+ "trash",
+ "zip",
 ]
 
 [[package]]

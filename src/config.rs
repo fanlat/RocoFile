@@ -94,10 +94,16 @@ impl AppConfig {
     }
 
     fn config_file_path() -> PathBuf {
-        dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("explorer")
-            .join("config.json")
+        let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+        let new_path = base.join("rocofile").join("config.json");
+        if !new_path.exists() {
+            let old_path = base.join("explorer").join("config.json");
+            if old_path.exists() {
+                let _ = std::fs::create_dir_all(base.join("rocofile"));
+                let _ = std::fs::copy(&old_path, &new_path);
+            }
+        }
+        new_path
     }
 
     pub fn add_favorite(&mut self, path: PathBuf) {

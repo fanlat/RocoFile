@@ -54,11 +54,16 @@ pub struct TagManager {
 
 impl TagManager {
     pub fn new() -> Self {
-        let config_dir = dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("explorer");
+        let base_dir = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+        let config_dir = base_dir.join("rocofile");
         let _ = std::fs::create_dir_all(&config_dir);
         let config_path = config_dir.join("tags.json");
+        if !config_path.exists() {
+            let old_path = base_dir.join("explorer").join("tags.json");
+            if old_path.exists() {
+                let _ = std::fs::copy(&old_path, &config_path);
+            }
+        }
 
         let data = if config_path.exists() {
             match std::fs::read_to_string(&config_path) {

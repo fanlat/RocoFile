@@ -43,7 +43,7 @@ mod tests {
 
     #[test]
     fn test_get_unique_path() {
-        let temp = std::env::temp_dir().join("explorer_test_unique");
+        let temp = std::env::temp_dir().join("rocofile_test_unique");
         let _ = std::fs::create_dir_all(&temp);
 
         let file1 = temp.join("documento.txt");
@@ -61,7 +61,7 @@ mod tests {
 
     #[test]
     fn test_file_operations_create_copy_rename() {
-        let temp = std::env::temp_dir().join("explorer_test_ops");
+        let temp = std::env::temp_dir().join("rocofile_test_ops");
         let _ = std::fs::create_dir_all(&temp);
 
         // Test create folder
@@ -87,7 +87,7 @@ mod tests {
 
     #[test]
     fn test_dir_watcher() {
-        let temp = std::env::temp_dir().join("explorer_test_watcher");
+        let temp = std::env::temp_dir().join("rocofile_test_watcher");
         let _ = std::fs::create_dir_all(&temp);
 
         let mut watcher = DirWatcher::new();

@@ -20,7 +20,7 @@ use crate::ui::views::{
     render_column_view, render_grid_view, render_list_view, ColumnViewState,
 };
 
-pub struct ExplorerApp {
+pub struct RocofileApp {
     pub config: AppConfig,
     pub tag_manager: TagManager,
     pub current_items: Vec<FileItem>,
@@ -42,7 +42,7 @@ pub struct ExplorerApp {
     pub drive_manager: AsyncDriveManager,
 }
 
-impl ExplorerApp {
+impl RocofileApp {
     pub fn new(_cc: &eframe::CreationContext) -> Self {
         let config = AppConfig::load();
         let tag_manager = TagManager::new();
@@ -391,7 +391,7 @@ impl ExplorerApp {
     }
 }
 
-impl eframe::App for ExplorerApp {
+impl eframe::App for RocofileApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.thumbnail_manager.update(&ctx);

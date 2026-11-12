@@ -6,13 +6,13 @@ mod ui;
 #[cfg(test)]
 mod tests;
 
-use app::ExplorerApp;
+use app::RocofileApp;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Explorer")
+            .with_title("Rocofile")
             .with_inner_size([1120.0, 720.0])
             .with_min_inner_size([700.0, 480.0])
             .with_decorations(true),
@@ -20,7 +20,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "Explorer",
+        "Rocofile",
         native_options,
         Box::new(|cc| {
             // Install image loaders for egui_extras
@@ -34,7 +34,7 @@ fn main() -> eframe::Result<()> {
             visuals.window_fill = egui::Color32::from_rgb(26, 28, 34);
             cc.egui_ctx.set_visuals(visuals);
 
-            Ok(Box::new(ExplorerApp::new(cc)))
+            Ok(Box::new(RocofileApp::new(cc)))
         }),
     )
 }

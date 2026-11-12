@@ -251,7 +251,7 @@ fn get_pdf_total_pages(path: &Path) -> usize {
 }
 
 pub(crate) fn render_pdf_page(path: &Path, page: usize) -> Result<(usize, ColorImage), String> {
-    let temp_prefix = std::env::temp_dir().join(format!("explorer_pdf_{}_{}", std::process::id(), page));
+    let temp_prefix = std::env::temp_dir().join(format!("rocofile_pdf_{}_{}", std::process::id(), page));
     let temp_prefix_str = temp_prefix.to_string_lossy().to_string();
 
     // 1. Primary method: pdftoppm with explicit output file prefix
