@@ -1,6 +1,9 @@
+pub mod cloud;
 pub mod drives;
 pub mod entry;
+pub mod open_with;
 pub mod operations;
+pub mod platform;
 pub mod scanner;
 pub mod tags;
 pub mod thumbnails;

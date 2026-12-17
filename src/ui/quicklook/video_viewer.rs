@@ -27,18 +27,19 @@ impl VideoViewer {
         self.error = None;
 
         // Try extracting a preview frame with ffmpeg
-        let output = Command::new("ffmpeg")
-            .args([
-                "-ss", "00:00:01",
-                "-i", &path.to_string_lossy(),
-                "-vframes", "1",
-                "-f", "image2pipe",
-                "-vcodec", "png",
-                "-",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output();
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args([
+            "-ss", "00:00:01",
+            "-i", &path.to_string_lossy(),
+            "-vframes", "1",
+            "-f", "image2pipe",
+            "-vcodec", "png",
+            "-",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+        crate::fs::platform::hide_console_window(&mut cmd);
+        let output = cmd.output();
 
         match output {
             Ok(out) if !out.stdout.is_empty() => {
@@ -87,7 +88,7 @@ impl VideoViewer {
                 ui.image((tex.id(), egui::vec2(w, h)));
             } else {
                 ui.add_space(40.0);
-                ui.heading("🎬 Reproducción de Video");
+                ui.heading("Reproducción de Video");
                 if let Some(err) = &self.error {
                     ui.label(err);
                 }

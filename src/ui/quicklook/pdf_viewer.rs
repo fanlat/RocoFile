@@ -231,9 +231,10 @@ impl PdfViewer {
 }
 
 fn get_pdf_total_pages(path: &Path) -> usize {
-    let output = Command::new("pdfinfo")
-        .arg(path)
-        .output();
+    let mut cmd = Command::new("pdfinfo");
+    cmd.arg(path);
+    crate::fs::platform::hide_console_window(&mut cmd);
+    let output = cmd.output();
 
     if let Ok(out) = output {
         let info_str = String::from_utf8_lossy(&out.stdout);
@@ -255,16 +256,17 @@ pub(crate) fn render_pdf_page(path: &Path, page: usize) -> Result<(usize, ColorI
     let temp_prefix_str = temp_prefix.to_string_lossy().to_string();
 
     // 1. Primary method: pdftoppm with explicit output file prefix
-    let ppm_res = Command::new("pdftoppm")
-        .args([
-            "-png",
-            "-r", "150",
-            "-f", &page.to_string(),
-            "-l", &page.to_string(),
-            &path.to_string_lossy(),
-            &temp_prefix_str,
-        ])
-        .output();
+    let mut ppm_cmd = Command::new("pdftoppm");
+    ppm_cmd.args([
+        "-png",
+        "-r", "150",
+        "-f", &page.to_string(),
+        "-l", &page.to_string(),
+        &path.to_string_lossy(),
+        &temp_prefix_str,
+    ]);
+    crate::fs::platform::hide_console_window(&mut ppm_cmd);
+    let ppm_res = ppm_cmd.output();
 
     // Find produced file (usually <prefix>-<page>.png or <prefix>-1.png or <prefix>.png)
     let candidate_files = [
@@ -289,13 +291,14 @@ pub(crate) fn render_pdf_page(path: &Path, page: usize) -> Result<(usize, ColorI
     if loaded_bytes.is_none() {
         let page_index = page.saturating_sub(1);
         let magick_arg = format!("{}[{}]", path.to_string_lossy(), page_index);
-        let magick_out = Command::new("magick")
-            .args([
-                "-density", "150",
-                &magick_arg,
-                "png:-",
-            ])
-            .output();
+        let mut magick_cmd = Command::new("magick");
+        magick_cmd.args([
+            "-density", "150",
+            &magick_arg,
+            "png:-",
+        ]);
+        crate::fs::platform::hide_console_window(&mut magick_cmd);
+        let magick_out = magick_cmd.output();
 
         if let Ok(out) = magick_out {
             if !out.stdout.is_empty() {

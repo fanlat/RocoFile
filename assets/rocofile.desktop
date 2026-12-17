@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Rocofile
+Comment=Explorador de archivos rápido con vista previa y modelos 3D
+Exec=rocofile
+Icon=rocofile
+Terminal=false
+Categories=System;FileTools;FileManager;Utility;
+StartupWMClass=rocofile
+StartupNotify=true
+MimeType=inode/directory;

@@ -1,8 +1,11 @@
+pub mod appearance;
 pub mod context_menu;
 pub mod dialogs;
+pub mod easter_egg;
 pub mod icons;
 pub mod quicklook;
 pub mod sidebar;
+pub mod system_icons;
 pub mod tab_bar;
 pub mod topbar;
 pub mod views;

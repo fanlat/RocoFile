@@ -56,6 +56,7 @@ pub struct FileItem {
     pub category: FileCategory,
     pub extension: String,
     pub is_hidden: bool,
+    pub cloud_status: crate::fs::cloud::CloudStatus,
 }
 
 impl FileItem {
@@ -71,12 +72,8 @@ impl FileItem {
         };
 
         let is_dir = real_meta.is_dir();
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| path.to_string_lossy().to_string());
-
-        let is_hidden = name.starts_with('.');
+        let name = crate::fs::platform::path_display_name(path);
+        let is_hidden = crate::fs::platform::is_hidden_entry(&name, Some(&metadata));
 
         let extension = if is_dir {
             String::new()
@@ -96,7 +93,7 @@ impl FileItem {
                 "mp4" | "mkv" | "webm" | "avi" | "mov" | "flv" | "wmv" | "m4v" => FileCategory::Video,
                 "mp3" | "flac" | "wav" | "ogg" | "m4a" | "aac" | "opus" => FileCategory::Audio,
                 "txt" | "md" | "rs" | "py" | "js" | "ts" | "html" | "css" | "json" | "toml" | "yaml" | "yml" | "c" | "cpp" | "h" | "sh" | "xml" | "csv" | "log" => FileCategory::Text,
-                "zip" | "tar" | "gz" | "bz2" | "xz" | "7z" | "rar" => FileCategory::Archive,
+                "zip" | "tar" | "gz" | "bz2" | "xz" | "7z" | "rar" | "tgz" | "tbz2" | "tbz" | "txz" | "zst" | "tzst" => FileCategory::Archive,
                 _ => FileCategory::Other,
             }
         };
@@ -105,6 +102,7 @@ impl FileItem {
             let dt: DateTime<Local> = t.into();
             dt
         });
+        let cloud_status = crate::fs::cloud::detect_cloud_status(path, &metadata);
 
         Some(Self {
             path: path.to_path_buf(),
@@ -116,6 +114,7 @@ impl FileItem {
             category,
             extension,
             is_hidden,
+            cloud_status,
         })
     }
 
@@ -168,8 +167,9 @@ pub fn open_file_with_default_app(path: &Path) {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &path.to_string_lossy()])
-            .spawn();
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", "start", "", &path.to_string_lossy()]);
+        crate::fs::platform::hide_console_window(&mut cmd);
+        let _ = cmd.spawn();
     }
 }

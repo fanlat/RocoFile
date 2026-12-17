@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui};
-use crate::config::ViewMode;
+use crate::config::{AppearanceConfig, TabIndicatorPosition, TabShape, ViewMode};
 use crate::fs::entry::FileItem;
 use crate::ui::views::ColumnViewState;
 
@@ -12,6 +13,8 @@ pub struct TabState {
     pub history_forward: Vec<PathBuf>,
     pub current_items: Vec<FileItem>,
     pub selected_item: Option<FileItem>,
+    pub selected_paths: HashSet<PathBuf>,
+    pub selection_anchor: Option<PathBuf>,
     pub search_query: String,
     pub active_tag_filter: Option<String>,
     pub column_state: ColumnViewState,
@@ -27,11 +30,147 @@ impl TabState {
             history_forward: Vec::new(),
             current_items: Vec::new(),
             selected_item: None,
+            selected_paths: HashSet::new(),
+            selection_anchor: None,
             search_query: String::new(),
             active_tag_filter: None,
             column_state: ColumnViewState::default(),
             view_mode,
         }
+    }
+
+    pub fn select_single(&mut self, item: FileItem) {
+        self.selected_paths.clear();
+        self.selected_paths.insert(item.path.clone());
+        self.selection_anchor = Some(item.path.clone());
+        self.selected_item = Some(item);
+    }
+
+    pub fn toggle_select(&mut self, item: FileItem, items: &[FileItem]) {
+        if self.selected_paths.contains(&item.path) {
+            self.selected_paths.remove(&item.path);
+            if self.selected_item.as_ref().map(|s| &s.path) == Some(&item.path) {
+                self.selected_item = items
+                    .iter()
+                    .find(|it| self.selected_paths.contains(&it.path))
+                    .cloned();
+            }
+            if self.selected_paths.is_empty() {
+                self.selection_anchor = None;
+                self.selected_item = None;
+            }
+        } else {
+            self.selected_paths.insert(item.path.clone());
+            self.selection_anchor = Some(item.path.clone());
+            self.selected_item = Some(item);
+        }
+    }
+
+    pub fn select_range(&mut self, items: &[FileItem], target: &FileItem, additive: bool) {
+        let target_idx = items.iter().position(|it| it.path == target.path);
+        let anchor_path = self
+            .selection_anchor
+            .as_ref()
+            .or_else(|| self.selected_item.as_ref().map(|s| &s.path));
+        let anchor_idx = anchor_path
+            .and_then(|ap| items.iter().position(|it| &it.path == ap));
+
+        if let (Some(a), Some(t)) = (anchor_idx, target_idx) {
+            if !additive {
+                self.selected_paths.clear();
+            }
+            let (start, end) = if a <= t { (a, t) } else { (t, a) };
+            for it in &items[start..=end] {
+                self.selected_paths.insert(it.path.clone());
+            }
+            self.selected_item = Some(target.clone());
+        } else {
+            self.select_single(target.clone());
+        }
+    }
+
+    pub fn select_all(&mut self, items: &[FileItem]) -> usize {
+        self.selected_paths.clear();
+        for item in items {
+            self.selected_paths.insert(item.path.clone());
+        }
+        if items.is_empty() {
+            self.selected_item = None;
+            self.selection_anchor = None;
+        } else {
+            let keep_primary = self
+                .selected_item
+                .as_ref()
+                .map_or(false, |s| self.selected_paths.contains(&s.path));
+            if !keep_primary {
+                self.selected_item = Some(items[0].clone());
+            }
+            if self
+                .selection_anchor
+                .as_ref()
+                .map_or(true, |a| !self.selected_paths.contains(a))
+            {
+                self.selection_anchor = Some(items[0].path.clone());
+            }
+        }
+        self.selected_paths.len()
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected_paths.clear();
+        self.selected_item = None;
+        self.selection_anchor = None;
+    }
+
+    pub fn is_selected(&self, path: &Path) -> bool {
+        self.selected_paths.contains(path)
+    }
+
+    pub fn selected_count(&self) -> usize {
+        self.selected_paths.len()
+    }
+
+    pub fn prune_selection(&mut self, valid_paths: &HashSet<PathBuf>) {
+        self.selected_paths.retain(|p| valid_paths.contains(p));
+        if let Some(sel) = &self.selected_item {
+            if !self.selected_paths.contains(&sel.path) {
+                self.selected_item = None;
+            }
+        }
+        if let Some(anchor) = &self.selection_anchor {
+            if !self.selected_paths.contains(anchor) {
+                self.selection_anchor = None;
+            }
+        }
+    }
+
+    pub fn selected_paths_in_order(&self, visible_items: &[FileItem]) -> Vec<PathBuf> {
+        let mut ordered = Vec::with_capacity(self.selected_paths.len());
+        let mut seen = HashSet::with_capacity(self.selected_paths.len());
+
+        for item in visible_items {
+            if self.selected_paths.contains(&item.path) && seen.insert(item.path.clone()) {
+                ordered.push(item.path.clone());
+            }
+        }
+
+        // Include any selected paths not in visible_items (e.g. from deeper columns in Column view)
+        let mut extras: Vec<PathBuf> = self
+            .selected_paths
+            .iter()
+            .filter(|p| !seen.contains(*p))
+            .cloned()
+            .collect();
+        extras.sort();
+        ordered.extend(extras);
+
+        if ordered.is_empty() {
+            if let Some(sel) = &self.selected_item {
+                ordered.push(sel.path.clone());
+            }
+        }
+
+        ordered
     }
 
     pub fn title(&self) -> String {
@@ -42,16 +181,7 @@ impl TabState {
         if home.as_ref().map_or(false, |h| h == &self.path) {
             return "Inicio".to_string();
         }
-        self.path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| {
-                if self.path == Path::new("/") {
-                    "/".to_string()
-                } else {
-                    "Carpeta".to_string()
-                }
-            })
+        crate::fs::platform::path_display_name(&self.path)
     }
 }
 
@@ -63,21 +193,112 @@ pub enum TabBarAction {
     Duplicate(usize),
 }
 
+pub fn draw_tab_indicator(
+    painter: &egui::Painter,
+    tab_rect: Rect,
+    corner_radius: CornerRadius,
+    position: TabIndicatorPosition,
+    accent: Color32,
+) {
+    let thickness = 2.5;
+    match position {
+        TabIndicatorPosition::Top => {
+            let r = Rect::from_min_max(
+                tab_rect.left_top(),
+                Pos2::new(tab_rect.right(), tab_rect.top() + thickness),
+            );
+            painter.rect_filled(
+                r,
+                CornerRadius {
+                    nw: corner_radius.nw,
+                    ne: corner_radius.ne,
+                    sw: 0,
+                    se: 0,
+                },
+                accent,
+            );
+        }
+        TabIndicatorPosition::Bottom => {
+            let r = Rect::from_min_max(
+                Pos2::new(tab_rect.left(), tab_rect.bottom() - thickness),
+                tab_rect.right_bottom(),
+            );
+            painter.rect_filled(
+                r,
+                CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: corner_radius.sw,
+                    se: corner_radius.se,
+                },
+                accent,
+            );
+        }
+        TabIndicatorPosition::Left => {
+            let r = Rect::from_min_max(
+                tab_rect.left_top(),
+                Pos2::new(tab_rect.left() + thickness, tab_rect.bottom()),
+            );
+            painter.rect_filled(
+                r,
+                CornerRadius {
+                    nw: corner_radius.nw,
+                    ne: 0,
+                    sw: corner_radius.sw,
+                    se: 0,
+                },
+                accent,
+            );
+        }
+        TabIndicatorPosition::Right => {
+            let r = Rect::from_min_max(
+                Pos2::new(tab_rect.right() - thickness, tab_rect.top()),
+                tab_rect.right_bottom(),
+            );
+            painter.rect_filled(
+                r,
+                CornerRadius {
+                    nw: 0,
+                    ne: corner_radius.ne,
+                    sw: 0,
+                    se: corner_radius.se,
+                },
+                accent,
+            );
+        }
+        TabIndicatorPosition::None => {}
+    }
+}
+
 pub fn render_tab_bar(
     ui: &mut Ui,
     tabs: &[TabState],
     active_idx: usize,
+    appearance: &AppearanceConfig,
 ) -> Option<TabBarAction> {
     let mut action = None;
 
-    let bar_height = 30.0;
+    let (_, _, bar_bg_rgb, _, _) = appearance.theme_preset.palette();
+    let bar_bg = Color32::from_rgb(bar_bg_rgb[0], bar_bg_rgb[1], bar_bg_rgb[2]);
+    let active_tab_bg = Color32::from_rgb(
+        appearance.tab_active_rgb[0],
+        appearance.tab_active_rgb[1],
+        appearance.tab_active_rgb[2],
+    );
+    let accent = Color32::from_rgb(
+        appearance.accent_rgb[0],
+        appearance.accent_rgb[1],
+        appearance.accent_rgb[2],
+    );
+
+    let bar_height = 32.0;
     let (bar_rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), bar_height),
         Sense::hover(),
     );
 
     // Background of tab bar
-    ui.painter().rect_filled(bar_rect, CornerRadius::ZERO, Color32::from_rgb(17, 18, 22));
+    ui.painter().rect_filled(bar_rect, CornerRadius::ZERO, bar_bg);
 
     // Bottom separator line across entire width
     ui.painter().line_segment(
@@ -100,76 +321,93 @@ pub fn render_tab_bar(
 
                 for (idx, tab) in tabs.iter().enumerate() {
                     let is_active = idx == active_idx;
-                    let title = tab.title();
-                    let display_title = if title.chars().count() > 18 {
-                        let truncated: String = title.chars().take(17).collect();
+                    let is_tag_tab = tab.active_tag_filter.is_some();
+                    let raw_title = tab.title();
+                    let clean_title = raw_title.strip_prefix("🏷 ").unwrap_or(&raw_title);
+                    let display_title = if clean_title.chars().count() > 18 {
+                        let truncated: String = clean_title.chars().take(17).collect();
                         format!("{}…", truncated)
                     } else {
-                        title.clone()
+                        clean_title.to_string()
                     };
 
                     // Allocate tab rectangle
                     let tab_w = (display_title.len() as f32 * 7.5 + 46.0).clamp(96.0, 190.0);
-                    let tab_h = bar_height - 3.0;
-                    let (tab_rect, tab_resp) = ui.allocate_exact_size(
+                    let is_pill = appearance.tab_shape == TabShape::Pill;
+                    let tab_h = if is_pill { bar_height - 6.0 } else { bar_height - 3.0 };
+                    let (mut tab_rect, tab_resp) = ui.allocate_exact_size(
                         egui::vec2(tab_w, tab_h),
                         Sense::click(),
                     );
+                    if is_pill {
+                        tab_rect = tab_rect.translate(egui::vec2(0.0, 2.5));
+                    }
 
                     let painter = ui.painter();
                     let is_hovered = tab_resp.hovered();
 
                     // Tab background
                     let bg_color = if is_active {
-                        Color32::from_rgb(28, 30, 38)
+                        active_tab_bg
                     } else if is_hovered {
-                        Color32::from_rgb(23, 25, 31)
+                        Color32::from_white_alpha(18)
                     } else {
-                        Color32::from_rgb(18, 19, 24)
+                        Color32::TRANSPARENT
                     };
 
-                    let corner_radius = CornerRadius {
-                        nw: 5,
-                        ne: 5,
-                        sw: 0,
-                        se: 0,
+                    let r = match appearance.tab_shape {
+                        TabShape::Square => 0u8,
+                        TabShape::Attached | TabShape::Pill => appearance.tab_radius.clamp(0.0, 14.0).round() as u8,
                     };
-                    painter.rect_filled(tab_rect, corner_radius, bg_color);
+                    let corner_radius = match appearance.tab_shape {
+                        TabShape::Attached => CornerRadius { nw: r, ne: r, sw: 0, se: 0 },
+                        TabShape::Pill => CornerRadius::same(r),
+                        TabShape::Square => CornerRadius::ZERO,
+                    };
+                    if bg_color != Color32::TRANSPARENT {
+                        painter.rect_filled(tab_rect, corner_radius, bg_color);
+                    }
 
-                    // Border / stroke
+                    // Border / active indicator
                     if is_active {
                         painter.rect_stroke(
                             tab_rect,
                             corner_radius,
-                            Stroke::new(1.0, Color32::from_white_alpha(32)),
+                            Stroke::new(1.0, Color32::from_white_alpha(28)),
                             egui::StrokeKind::Inside,
                         );
-                        // Top accent active indicator (macOS Finder / modern blue line)
-                        let accent_rect = Rect::from_min_max(
-                            tab_rect.left_top(),
-                            Pos2::new(tab_rect.right(), tab_rect.top() + 2.0),
+                        draw_tab_indicator(
+                            painter,
+                            tab_rect,
+                            corner_radius,
+                            appearance.tab_indicator,
+                            accent,
                         );
-                        painter.rect_filled(accent_rect, CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, Color32::from_rgb(70, 150, 250));
                     } else if is_hovered {
                         painter.rect_stroke(
                             tab_rect,
                             corner_radius,
-                            Stroke::new(1.0, Color32::from_white_alpha(15)),
+                            Stroke::new(1.0, Color32::from_white_alpha(14)),
                             egui::StrokeKind::Inside,
                         );
                     }
 
-                    // Mini folder icon
+                    // Mini folder or tag icon
                     let icon_center = Pos2::new(tab_rect.left() + 14.0, tab_rect.center().y);
                     let icon_color = if is_active {
-                        Color32::from_rgb(110, 175, 255)
+                        accent
                     } else {
-                        Color32::from_gray(140)
+                        Color32::from_gray(145)
                     };
-                    let f_rect = Rect::from_center_size(icon_center, egui::vec2(12.0, 9.5));
-                    painter.rect_filled(f_rect, CornerRadius::same(1), icon_color);
-                    let tab_flap = Rect::from_min_size(f_rect.left_top() + egui::vec2(0.0, -2.0), egui::vec2(5.0, 2.0));
-                    painter.rect_filled(tab_flap, CornerRadius::same(1), icon_color);
+                    if is_tag_tab {
+                        painter.circle_filled(icon_center, 4.5, Color32::from_rgb(255, 165, 70));
+                        painter.circle_stroke(icon_center, 4.5, Stroke::new(1.0, Color32::from_white_alpha(90)));
+                    } else {
+                        let f_rect = Rect::from_center_size(icon_center, egui::vec2(12.0, 9.5));
+                        painter.rect_filled(f_rect, CornerRadius::same(1), icon_color);
+                        let tab_flap = Rect::from_min_size(f_rect.left_top() + egui::vec2(0.0, -2.0), egui::vec2(5.0, 2.0));
+                        painter.rect_filled(tab_flap, CornerRadius::same(1), icon_color);
+                    }
 
                     // Tab title text
                     let text_color = if is_active {

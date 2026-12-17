@@ -1,8 +1,12 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::path::Path;
+#[cfg(target_os = "linux")]
 use std::process::Command;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
+#[cfg(target_os = "linux")]
 use serde::Deserialize;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,11 +35,13 @@ pub struct DriveItem {
     pub can_unmount: bool,
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize, Default, Clone)]
 struct LsblkOutput {
     blockdevices: Vec<LsblkDevice>,
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize, Default, Clone)]
 struct LsblkDevice {
     name: String,
@@ -58,6 +64,7 @@ impl DriveManager {
         (cloud, disks)
     }
 
+    #[cfg(target_os = "linux")]
     fn find_gvfs_onedrive_path() -> Option<PathBuf> {
         let run_user = Path::new("/run/user");
         if let Ok(entries) = std::fs::read_dir(run_user) {
@@ -78,6 +85,7 @@ impl DriveManager {
         None
     }
 
+    #[cfg(target_os = "linux")]
     fn find_gvfs_gdrive_path() -> Option<PathBuf> {
         let run_user = Path::new("/run/user");
         if let Ok(entries) = std::fs::read_dir(run_user) {
@@ -98,6 +106,7 @@ impl DriveManager {
         None
     }
 
+    #[cfg(target_os = "linux")]
     fn detect_cloud() -> Vec<DriveItem> {
         let mut items = Vec::new();
 
@@ -218,6 +227,7 @@ impl DriveManager {
         items
     }
 
+    #[cfg(target_os = "linux")]
     fn detect_disks() -> Vec<DriveItem> {
         let mut items = Vec::new();
 
@@ -323,6 +333,7 @@ impl DriveManager {
     }
 
     /// Mounts a partition or cloud drive, returning the mounted PathBuf on success
+    #[cfg(target_os = "linux")]
     pub fn mount(item: &DriveItem) -> Result<PathBuf, String> {
         if let Some(uri) = &item.activation_uri {
             let output = Command::new("gio")
@@ -372,6 +383,7 @@ impl DriveManager {
     }
 
     /// Unmounts a partition or cloud drive
+    #[cfg(target_os = "linux")]
     pub fn unmount(item: &DriveItem) -> Result<(), String> {
         if let Some(uri) = &item.activation_uri {
             let _ = Command::new("gio").args(["mount", "-u", uri]).output();
@@ -405,6 +417,187 @@ impl DriveManager {
         }
 
         Err("No se puede desmontar".to_string())
+    }
+
+    #[cfg(target_os = "windows")]
+    fn detect_cloud() -> Vec<DriveItem> {
+        let mut items = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+
+        // Check OneDrive environment variables first (standard on Windows 10/11)
+        for (env_var, label) in [
+            ("OneDrive", "OneDrive"),
+            ("OneDriveCommercial", "OneDrive (Trabajo)"),
+            ("OneDriveConsumer", "OneDrive (Personal)"),
+        ] {
+            if let Ok(val) = std::env::var(env_var) {
+                let p = PathBuf::from(val);
+                if p.is_dir() && seen.insert(p.clone()) {
+                    items.push(DriveItem {
+                        id: format!("onedrive_{}", env_var),
+                        name: label.to_string(),
+                        kind: DriveKind::OneDrive,
+                        path: Some(p),
+                        device_path: None,
+                        activation_uri: None,
+                        size_desc: "Sincronizado".to_string(),
+                        fs_type: "onedrive".to_string(),
+                        is_mounted: true,
+                        can_mount: false,
+                        can_unmount: false,
+                    });
+                }
+            }
+        }
+
+        if let Some(home) = dirs::home_dir() {
+            for (folder_name, label, kind) in [
+                ("OneDrive", "OneDrive", DriveKind::OneDrive),
+                ("Google Drive", "Google Drive", DriveKind::GoogleDrive),
+                ("GoogleDrive", "Google Drive", DriveKind::GoogleDrive),
+            ] {
+                let p = home.join(folder_name);
+                if p.is_dir() && seen.insert(p.clone()) {
+                    items.push(DriveItem {
+                        id: format!("cloud_{}", folder_name.to_lowercase().replace(' ', "_")),
+                        name: label.to_string(),
+                        kind,
+                        path: Some(p),
+                        device_path: None,
+                        activation_uri: None,
+                        size_desc: "Carpeta local".to_string(),
+                        fs_type: "cloud".to_string(),
+                        is_mounted: true,
+                        can_mount: false,
+                        can_unmount: false,
+                    });
+                }
+            }
+        }
+
+        items
+    }
+
+    #[cfg(target_os = "windows")]
+    fn detect_disks() -> Vec<DriveItem> {
+        let mut items = Vec::new();
+        let sys_drive = std::env::var("SystemDrive")
+            .unwrap_or_else(|_| "C:".to_string())
+            .trim()
+            .to_uppercase();
+
+        // Scan C..=Z first, then A..=B so primary drives appear at the top
+        let letters = ('C'..='Z').chain('A'..='B');
+        for letter in letters {
+            let root = PathBuf::from(format!("{}:\\", letter));
+            if root.exists() {
+                let drive_code = format!("{}:", letter);
+                let is_system = drive_code == sys_drive;
+                let name = if is_system {
+                    format!("Disco Sistema ({})", drive_code)
+                } else {
+                    format!("Disco local ({})", drive_code)
+                };
+
+                items.push(DriveItem {
+                    id: format!("win_drive_{}", letter),
+                    name,
+                    kind: DriveKind::LocalDisk,
+                    path: Some(root),
+                    device_path: Some(drive_code),
+                    activation_uri: None,
+                    size_desc: String::new(),
+                    fs_type: "NTFS".to_string(),
+                    is_mounted: true,
+                    can_mount: false,
+                    can_unmount: false,
+                });
+            }
+        }
+
+        items
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    fn detect_cloud() -> Vec<DriveItem> {
+        let mut items = Vec::new();
+        if let Some(home) = dirs::home_dir() {
+            for (folder_name, label, kind) in [
+                ("OneDrive", "OneDrive", DriveKind::OneDrive),
+                ("Google Drive", "Google Drive", DriveKind::GoogleDrive),
+                ("GoogleDrive", "Google Drive", DriveKind::GoogleDrive),
+            ] {
+                let p = home.join(folder_name);
+                if p.is_dir() {
+                    items.push(DriveItem {
+                        id: format!("cloud_{}", folder_name.to_lowercase().replace(' ', "_")),
+                        name: label.to_string(),
+                        kind,
+                        path: Some(p),
+                        device_path: None,
+                        activation_uri: None,
+                        size_desc: "Carpeta local".to_string(),
+                        fs_type: "cloud".to_string(),
+                        is_mounted: true,
+                        can_mount: false,
+                        can_unmount: false,
+                    });
+                }
+            }
+        }
+        items
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    fn detect_disks() -> Vec<DriveItem> {
+        let mut items = vec![DriveItem {
+            id: "root_disk".to_string(),
+            name: "Disco Sistema".to_string(),
+            kind: DriveKind::LocalDisk,
+            path: Some(PathBuf::from("/")),
+            device_path: None,
+            activation_uri: None,
+            size_desc: String::new(),
+            fs_type: String::new(),
+            is_mounted: true,
+            can_mount: false,
+            can_unmount: false,
+        }];
+
+        if let Ok(entries) = std::fs::read_dir("/Volumes") {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    items.push(DriveItem {
+                        id: format!("vol_{}", name),
+                        name,
+                        kind: DriveKind::MountedPartition,
+                        path: Some(p),
+                        device_path: None,
+                        activation_uri: None,
+                        size_desc: String::new(),
+                        fs_type: String::new(),
+                        is_mounted: true,
+                        can_mount: false,
+                        can_unmount: false,
+                    });
+                }
+            }
+        }
+        items
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn mount(item: &DriveItem) -> Result<PathBuf, String> {
+        item.path
+            .clone()
+            .ok_or_else(|| "El montaje manual solo está disponible en Linux".to_string())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn unmount(_item: &DriveItem) -> Result<(), String> {
+        Err("El desmontaje manual solo está disponible en Linux".to_string())
     }
 }
 

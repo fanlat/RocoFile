@@ -14,6 +14,7 @@ enum ThumbnailResult {
 
 pub struct ThumbnailManager {
     textures: HashMap<PathBuf, Option<TextureHandle>>,
+    images: HashMap<PathBuf, Arc<ColorImage>>,
     requested: HashSet<PathBuf>,
     request_tx: Sender<PathBuf>,
     result_rx: Receiver<ThumbnailResult>,
@@ -56,6 +57,7 @@ impl ThumbnailManager {
 
         Self {
             textures: HashMap::new(),
+            images: HashMap::new(),
             requested: HashSet::new(),
             request_tx,
             result_rx,
@@ -67,11 +69,13 @@ impl ThumbnailManager {
         while let Ok(result) = self.result_rx.try_recv() {
             match result {
                 ThumbnailResult::Success(path, color_img) => {
+                    let img_arc = Arc::new(color_img);
                     let tex = ctx.load_texture(
                         format!("thumb_{}", path.to_string_lossy()),
-                        color_img,
+                        (*img_arc).clone(),
                         TextureOptions::LINEAR,
                     );
+                    self.images.insert(path.clone(), img_arc);
                     self.textures.insert(path, Some(tex));
                     new_loaded = true;
                 }
@@ -86,7 +90,16 @@ impl ThumbnailManager {
         }
     }
 
+    pub fn get_image(&self, path: &Path) -> Option<Arc<ColorImage>> {
+        self.images.get(path).cloned()
+    }
+
     pub fn get_or_request(&mut self, item: &FileItem) -> Option<&TextureHandle> {
+        // Never read cloud-only placeholders: opening them would trigger an automatic download.
+        if item.cloud_status == crate::fs::cloud::CloudStatus::CloudOnly {
+            return None;
+        }
+
         // Only generate thumbnails for Images, Videos, 3D models and PDFs
         match item.category {
             FileCategory::Image | FileCategory::Video | FileCategory::Model3D | FileCategory::Pdf => {}
@@ -129,18 +142,18 @@ fn generate_thumbnail(path: &Path) -> Option<ColorImage> {
 fn generate_pdf_thumbnail(path: &Path) -> Option<ColorImage> {
     use std::process::{Command, Stdio};
 
-    let output = Command::new("pdftoppm")
-        .args([
-            "-png",
-            "-r", "72",
-            "-f", "1",
-            "-l", "1",
-            &path.to_string_lossy(),
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let mut cmd = Command::new("pdftoppm");
+    cmd.args([
+        "-png",
+        "-r", "72",
+        "-f", "1",
+        "-l", "1",
+        &path.to_string_lossy(),
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    crate::fs::platform::hide_console_window(&mut cmd);
+    let output = cmd.output().ok()?;
 
     if output.stdout.is_empty() {
         return None;
@@ -170,20 +183,20 @@ fn generate_image_thumbnail(path: &Path) -> Option<ColorImage> {
 fn generate_video_thumbnail(path: &Path) -> Option<ColorImage> {
     use std::process::{Command, Stdio};
 
-    let output = Command::new("ffmpeg")
-        .args([
-            "-ss", "00:00:01",
-            "-i", &path.to_string_lossy(),
-            "-vf", "scale=128:128:force_original_aspect_ratio=decrease",
-            "-vframes", "1",
-            "-f", "image2pipe",
-            "-vcodec", "png",
-            "-",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-ss", "00:00:01",
+        "-i", &path.to_string_lossy(),
+        "-vf", "scale=128:128:force_original_aspect_ratio=decrease",
+        "-vframes", "1",
+        "-f", "image2pipe",
+        "-vcodec", "png",
+        "-",
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    crate::fs::platform::hide_console_window(&mut cmd);
+    let output = cmd.output().ok()?;
 
     if output.stdout.is_empty() {
         return None;

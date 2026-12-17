@@ -1,15 +1,16 @@
 use egui::{Color32, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, Ui};
+use crate::config::SortBy;
 use crate::fs::entry::{FileCategory, FileItem};
 
 pub fn draw_folder_icon(painter: &Painter, rect: Rect) {
     let w = rect.width();
     let h = rect.height();
 
-    // Folder colors (macOS style soft blue)
-    let back_color = Color32::from_rgb(45, 120, 205);
-    let front_color = Color32::from_rgb(60, 150, 240);
-    let tab_color = Color32::from_rgb(40, 110, 195);
-    let stroke_color = Color32::from_rgba_unmultiplied(20, 60, 120, 120);
+    // Folder colors (GNOME Adwaita soft blue)
+    let back_color = Color32::from_rgb(53, 132, 228);
+    let front_color = Color32::from_rgb(98, 160, 234);
+    let tab_color = Color32::from_rgb(44, 114, 200);
+    let stroke_color = Color32::from_rgba_unmultiplied(26, 95, 180, 90);
 
     // Tab at top left
     let tab_w = w * 0.45;
@@ -18,14 +19,15 @@ pub fn draw_folder_icon(painter: &Painter, rect: Rect) {
         rect.min + egui::vec2(0.0, 0.0),
         egui::vec2(tab_w, tab_h),
     );
-    painter.rect_filled(tab_rect, 3.0, tab_color);
+    painter.rect_filled(tab_rect, (w * 0.14).clamp(4.0, 7.0), tab_color);
 
     // Back body
+    let body_r = (w * 0.16).clamp(5.0, 9.0);
     let back_rect = Rect::from_min_size(
         rect.min + egui::vec2(0.0, tab_h * 0.5),
         egui::vec2(w, h - tab_h * 0.5),
     );
-    painter.rect_filled(back_rect, 4.0, back_color);
+    painter.rect_filled(back_rect, body_r, back_color);
 
     // Front flap (slightly shifted for depth)
     let flap_y = rect.min.y + tab_h * 0.65;
@@ -33,8 +35,8 @@ pub fn draw_folder_icon(painter: &Painter, rect: Rect) {
         Pos2::new(rect.min.x, flap_y),
         rect.max,
     );
-    painter.rect_filled(flap_rect, 4.0, front_color);
-    painter.rect_stroke(flap_rect, 4.0, Stroke::new(1.0, stroke_color), egui::StrokeKind::Inside);
+    painter.rect_filled(flap_rect, body_r, front_color);
+    painter.rect_stroke(flap_rect, body_r, Stroke::new(1.0, stroke_color), egui::StrokeKind::Inside);
 
     // Subtle gloss highlight on top of front flap
     let gloss_rect = Rect::from_min_size(
@@ -326,29 +328,27 @@ pub fn draw_topbar_button(
     active: bool,
     tooltip: &str,
 ) -> Response {
-    let size = egui::vec2(32.0, 26.0);
+    let size = egui::vec2(30.0, 28.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
 
     let painter = ui.painter();
 
-    // Background & border
+    // Soft Libadwaita flat/ghost button styling (no harsh borders)
+    let radius = 7.0;
     if active {
-        painter.rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(60, 120, 220, 60));
-        painter.rect_stroke(rect, 5.0, Stroke::new(1.2, Color32::from_rgb(100, 180, 255)), egui::StrokeKind::Inside);
+        painter.rect_filled(rect, radius, Color32::from_rgba_unmultiplied(53, 132, 228, 55));
+    } else if resp.is_pointer_button_down_on() {
+        painter.rect_filled(rect, radius, Color32::from_white_alpha(32));
     } else if resp.hovered() {
-        painter.rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18));
-        painter.rect_stroke(rect, 5.0, Stroke::new(1.0, Color32::from_white_alpha(40)), egui::StrokeKind::Inside);
-    } else {
-        painter.rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 8));
-        painter.rect_stroke(rect, 5.0, Stroke::new(1.0, Color32::from_white_alpha(15)), egui::StrokeKind::Inside);
+        painter.rect_filled(rect, radius, Color32::from_white_alpha(20));
     }
 
     let color = if active {
-        Color32::from_rgb(120, 190, 255)
+        Color32::from_rgb(138, 194, 255)
     } else if resp.hovered() {
         Color32::WHITE
     } else {
-        Color32::from_gray(190)
+        Color32::from_gray(208)
     };
 
     let center = rect.center();
@@ -381,10 +381,19 @@ pub fn draw_topbar_button(
             }
         }
         "view_grid" => {
-            // 2x2 grid of small squares
+            // 2x2 grid of softly rounded squares
             for (dx, dy) in [(-5.0, -5.0), (1.5, -5.0), (-5.0, 1.5), (1.5, 1.5)] {
                 let sq = Rect::from_min_size(center + egui::vec2(dx, dy), egui::vec2(4.5, 4.5));
-                painter.rect_filled(sq, 1.0, color);
+                painter.rect_filled(sq, 1.5, color);
+            }
+        }
+        "menu" => {
+            // 3 clean horizontal hamburger lines (GNOME headerbar menu)
+            for y_off in [-4.5, 0.0, 4.5] {
+                painter.line_segment(
+                    [center + egui::vec2(-6.0, y_off), center + egui::vec2(6.0, y_off)],
+                    Stroke::new(1.7, color),
+                );
             }
         }
         "view_columns" => {
@@ -459,6 +468,68 @@ pub fn draw_topbar_button(
             painter.line_segment([plus_c + egui::vec2(-2.2, 0.0), plus_c + egui::vec2(2.2, 0.0)], Stroke::new(1.4, Color32::WHITE));
             painter.line_segment([plus_c + egui::vec2(0.0, -2.2), plus_c + egui::vec2(0.0, 2.2)], Stroke::new(1.4, Color32::WHITE));
         }
+        "sort_asc" => {
+            // Upward arrow on left + 3 ascending bars on right
+            let ax = center.x - 4.5;
+            painter.line_segment(
+                [egui::pos2(ax, center.y + 5.0), egui::pos2(ax, center.y - 5.0)],
+                Stroke::new(1.7, color),
+            );
+            painter.line_segment(
+                [egui::pos2(ax - 3.0, center.y - 2.0), egui::pos2(ax, center.y - 5.0)],
+                Stroke::new(1.7, color),
+            );
+            painter.line_segment(
+                [egui::pos2(ax + 3.0, center.y - 2.0), egui::pos2(ax, center.y - 5.0)],
+                Stroke::new(1.7, color),
+            );
+            // Shortest bar at top, longest at bottom (ascending)
+            let bx = center.x + 1.0;
+            painter.line_segment([egui::pos2(bx, center.y - 4.0), egui::pos2(bx + 3.5, center.y - 4.0)], Stroke::new(1.6, color));
+            painter.line_segment([egui::pos2(bx, center.y), egui::pos2(bx + 5.5, center.y)], Stroke::new(1.6, color));
+            painter.line_segment([egui::pos2(bx, center.y + 4.0), egui::pos2(bx + 7.5, center.y + 4.0)], Stroke::new(1.6, color));
+        }
+        "sort_desc" => {
+            // Downward arrow on left + 3 descending bars on right
+            let ax = center.x - 4.5;
+            painter.line_segment(
+                [egui::pos2(ax, center.y - 5.0), egui::pos2(ax, center.y + 5.0)],
+                Stroke::new(1.7, color),
+            );
+            painter.line_segment(
+                [egui::pos2(ax - 3.0, center.y + 2.0), egui::pos2(ax, center.y + 5.0)],
+                Stroke::new(1.7, color),
+            );
+            painter.line_segment(
+                [egui::pos2(ax + 3.0, center.y + 2.0), egui::pos2(ax, center.y + 5.0)],
+                Stroke::new(1.7, color),
+            );
+            // Longest bar at top, shortest at bottom (descending)
+            let bx = center.x + 1.0;
+            painter.line_segment([egui::pos2(bx, center.y - 4.0), egui::pos2(bx + 7.5, center.y - 4.0)], Stroke::new(1.6, color));
+            painter.line_segment([egui::pos2(bx, center.y), egui::pos2(bx + 5.5, center.y)], Stroke::new(1.6, color));
+            painter.line_segment([egui::pos2(bx, center.y + 4.0), egui::pos2(bx + 3.5, center.y + 4.0)], Stroke::new(1.6, color));
+        }
+        "favorite_on" => {
+            draw_star_icon(
+                painter,
+                center,
+                7.2,
+                3.2,
+                Some(Color32::from_rgb(255, 204, 0)),
+                Stroke::new(1.2, Color32::from_rgb(255, 220, 80)),
+            );
+        }
+        "favorite_off" => {
+            draw_star_icon(
+                painter,
+                center,
+                7.2,
+                3.2,
+                None,
+                Stroke::new(1.4, color),
+            );
+        }
         _ => {}
     }
 
@@ -519,6 +590,37 @@ pub fn render_context_menu_item(
             let p3 = ic + egui::vec2(4.5, 0.0);
             painter.add(egui::Shape::convex_polygon(vec![p1, p2, p3], icon_color, Stroke::NONE));
         }
+        "open_with" => {
+            // App window with outward launch arrow
+            let r = Rect::from_center_size(ic + egui::vec2(-0.5, 0.5), egui::vec2(9.5, 8.0));
+            painter.rect_stroke(r, 1.2, Stroke::new(1.15, icon_color), egui::StrokeKind::Inside);
+            painter.line_segment(
+                [r.left_top() + egui::vec2(0.0, 2.2), r.right_top() + egui::vec2(0.0, 2.2)],
+                Stroke::new(1.0, icon_color),
+            );
+            let tip = ic + egui::vec2(4.5, -4.0);
+            painter.line_segment([ic + egui::vec2(0.5, 0.0), tip], Stroke::new(1.3, icon_color));
+            painter.line_segment([tip + egui::vec2(-3.0, 0.0), tip], Stroke::new(1.3, icon_color));
+            painter.line_segment([tip + egui::vec2(0.0, 3.0), tip], Stroke::new(1.3, icon_color));
+        }
+        "extract_here" => {
+            // Archive box with upward extraction arrow
+            let box_rect = Rect::from_center_size(ic + egui::vec2(0.0, 2.2), egui::vec2(10.0, 6.5));
+            painter.rect_stroke(box_rect, 1.2, Stroke::new(1.2, Color32::from_rgb(255, 180, 70)), egui::StrokeKind::Inside);
+            painter.line_segment([ic + egui::vec2(0.0, 1.5), ic + egui::vec2(0.0, -5.0)], Stroke::new(1.4, icon_color));
+            painter.line_segment([ic + egui::vec2(-2.6, -2.5), ic + egui::vec2(0.0, -5.0)], Stroke::new(1.4, icon_color));
+            painter.line_segment([ic + egui::vec2(2.6, -2.5), ic + egui::vec2(0.0, -5.0)], Stroke::new(1.4, icon_color));
+        }
+        "extract_folder" => {
+            // Folder outline with outward arrow
+            let f_rect = Rect::from_center_size(ic + egui::vec2(0.0, 1.2), egui::vec2(10.5, 7.5));
+            let tab = Rect::from_min_max(f_rect.left_top() + egui::vec2(0.0, -2.0), f_rect.left_top() + egui::vec2(4.2, 0.0));
+            painter.rect_filled(tab, 0.5, Color32::from_rgb(255, 180, 70));
+            painter.rect_stroke(f_rect, 1.2, Stroke::new(1.2, Color32::from_rgb(255, 180, 70)), egui::StrokeKind::Inside);
+            painter.line_segment([ic + egui::vec2(0.0, 3.2), ic + egui::vec2(0.0, -2.0)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(-2.2, 0.2), ic + egui::vec2(0.0, -2.0)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(2.2, 0.2), ic + egui::vec2(0.0, -2.0)], Stroke::new(1.3, icon_color));
+        }
         "open_in_tab" => {
             // Window/tab box with plus
             let r = Rect::from_center_size(ic + egui::vec2(-1.0, 1.0), egui::vec2(8.5, 7.5));
@@ -574,9 +676,24 @@ pub fn render_context_menu_item(
             painter.line_segment([ic + egui::vec2(-1.5, -5.0), ic + egui::vec2(1.5, -5.0)], Stroke::new(1.2, Color32::from_rgb(255, 90, 90)));
         }
         "favorite" => {
-            // Star
-            let st_col = Color32::from_rgb(255, 204, 0);
-            painter.circle_filled(ic, 3.5, st_col);
+            draw_star_icon(
+                painter,
+                ic,
+                5.8,
+                2.6,
+                Some(Color32::from_rgb(255, 204, 0)),
+                Stroke::new(1.0, Color32::from_rgb(255, 220, 80)),
+            );
+        }
+        "favorite_remove" => {
+            draw_star_icon(
+                painter,
+                ic,
+                5.8,
+                2.6,
+                None,
+                Stroke::new(1.2, icon_color),
+            );
         }
         "new_folder" => {
             let f_rect = Rect::from_center_size(ic + egui::vec2(-1.0, 0.5), egui::vec2(10.0, 8.0));
@@ -592,10 +709,141 @@ pub fn render_context_menu_item(
             painter.circle_stroke(ic, 4.0, Stroke::new(1.2, icon_color));
             painter.line_segment([ic + egui::vec2(3.0, -4.5), ic + egui::vec2(5.5, -2.0)], Stroke::new(1.3, icon_color));
         }
+        "select_all" => {
+            // Selection box frame with 4 corner brackets + inner highlight dots
+            let r = Rect::from_center_size(ic, egui::vec2(10.0, 10.0));
+            let s = Stroke::new(1.3, icon_color);
+            let corner = 3.0;
+            // Top-left
+            painter.line_segment([r.left_top(), r.left_top() + egui::vec2(corner, 0.0)], s);
+            painter.line_segment([r.left_top(), r.left_top() + egui::vec2(0.0, corner)], s);
+            // Top-right
+            painter.line_segment([r.right_top(), r.right_top() + egui::vec2(-corner, 0.0)], s);
+            painter.line_segment([r.right_top(), r.right_top() + egui::vec2(0.0, corner)], s);
+            // Bottom-left
+            painter.line_segment([r.left_bottom(), r.left_bottom() + egui::vec2(corner, 0.0)], s);
+            painter.line_segment([r.left_bottom(), r.left_bottom() + egui::vec2(0.0, -corner)], s);
+            // Bottom-right
+            painter.line_segment([r.right_bottom(), r.right_bottom() + egui::vec2(-corner, 0.0)], s);
+            painter.line_segment([r.right_bottom(), r.right_bottom() + egui::vec2(0.0, -corner)], s);
+            // Inner miniature selected squares
+            let inner = Rect::from_center_size(ic, egui::vec2(4.5, 4.5));
+            painter.rect_filled(inner, 1.0, icon_color);
+        }
         "remove_tags" => {
             // Cross X
             painter.line_segment([ic + egui::vec2(-3.5, -3.5), ic + egui::vec2(3.5, 3.5)], Stroke::new(1.4, icon_color));
             painter.line_segment([ic + egui::vec2(-3.5, 3.5), ic + egui::vec2(3.5, -3.5)], Stroke::new(1.4, icon_color));
+        }
+        "properties" => {
+            // Info circle 'i'
+            painter.circle_stroke(ic, 5.5, Stroke::new(1.25, icon_color));
+            painter.circle_filled(ic + egui::vec2(0.0, -2.5), 0.9, icon_color);
+            painter.line_segment(
+                [ic + egui::vec2(0.0, -0.5), ic + egui::vec2(0.0, 3.2)],
+                Stroke::new(1.5, icon_color),
+            );
+        }
+        "cloud_free" => {
+            // Sky-blue cloud with upward arrow (free up space / send to cloud)
+            let c_col = Color32::from_rgb(95, 190, 255);
+            painter.circle_filled(ic + egui::vec2(-2.5, -0.2), 3.0, c_col);
+            painter.circle_filled(ic + egui::vec2(0.8, -1.6), 3.5, c_col);
+            painter.circle_filled(ic + egui::vec2(3.5, 0.4), 2.5, c_col);
+            painter.rect_filled(
+                Rect::from_min_max(ic + egui::vec2(-3.8, -0.2), ic + egui::vec2(4.5, 2.9)),
+                1.2,
+                c_col,
+            );
+            // Upward arrow cutout/accent
+            let ax = ic.x + 0.5;
+            painter.line_segment(
+                [egui::pos2(ax, ic.y + 5.5), egui::pos2(ax, ic.y + 0.2)],
+                Stroke::new(1.4, Color32::from_rgb(24, 28, 36)),
+            );
+            painter.line_segment(
+                [egui::pos2(ax - 2.2, ic.y + 2.2), egui::pos2(ax, ic.y + 0.2)],
+                Stroke::new(1.4, Color32::from_rgb(24, 28, 36)),
+            );
+            painter.line_segment(
+                [egui::pos2(ax + 2.2, ic.y + 2.2), egui::pos2(ax, ic.y + 0.2)],
+                Stroke::new(1.4, Color32::from_rgb(24, 28, 36)),
+            );
+        }
+        "cloud_pin" => {
+            // Solid green circle with white checkmark (always keep on this device)
+            let g_col = Color32::from_rgb(65, 185, 95);
+            painter.circle_filled(ic, 5.5, g_col);
+            painter.line_segment(
+                [ic + egui::vec2(-2.6, 0.2), ic + egui::vec2(-0.6, 2.3)],
+                Stroke::new(1.6, Color32::WHITE),
+            );
+            painter.line_segment(
+                [ic + egui::vec2(-0.6, 2.3), ic + egui::vec2(3.0, -2.0)],
+                Stroke::new(1.6, Color32::WHITE),
+            );
+        }
+        "cloud_download" => {
+            // Sky-blue cloud with downward arrow (download from cloud)
+            let c_col = Color32::from_rgb(95, 190, 255);
+            painter.circle_filled(ic + egui::vec2(-2.5, -1.2), 2.8, c_col);
+            painter.circle_filled(ic + egui::vec2(0.8, -2.5), 3.3, c_col);
+            painter.circle_filled(ic + egui::vec2(3.5, -0.6), 2.3, c_col);
+            painter.rect_filled(
+                Rect::from_min_max(ic + egui::vec2(-3.8, -1.2), ic + egui::vec2(4.5, 1.8)),
+                1.2,
+                c_col,
+            );
+            // Downward arrow below cloud
+            let ax = ic.x + 0.4;
+            painter.line_segment(
+                [egui::pos2(ax, ic.y + 1.0), egui::pos2(ax, ic.y + 5.6)],
+                Stroke::new(1.4, Color32::WHITE),
+            );
+            painter.line_segment(
+                [egui::pos2(ax - 2.2, ic.y + 3.6), egui::pos2(ax, ic.y + 5.6)],
+                Stroke::new(1.4, Color32::WHITE),
+            );
+            painter.line_segment(
+                [egui::pos2(ax + 2.2, ic.y + 3.6), egui::pos2(ax, ic.y + 5.6)],
+                Stroke::new(1.4, Color32::WHITE),
+            );
+        }
+        "sort_active" => {
+            // Checkmark dot for active sort criterion
+            painter.circle_filled(ic, 3.2, Color32::from_rgb(100, 180, 255));
+        }
+        "sort_inactive" => {
+            // Subtle hollow circle
+            painter.circle_stroke(ic, 2.8, Stroke::new(1.1, Color32::from_gray(110)));
+        }
+        "sort_name" => {
+            draw_sort_criterion_icon(painter, ic, SortBy::Name, icon_color);
+        }
+        "sort_date" => {
+            draw_sort_criterion_icon(painter, ic, SortBy::Date, icon_color);
+        }
+        "sort_size" => {
+            draw_sort_criterion_icon(painter, ic, SortBy::Size, icon_color);
+        }
+        "sort_type" => {
+            draw_sort_criterion_icon(painter, ic, SortBy::Type, icon_color);
+        }
+        "sort_asc" => {
+            draw_sort_direction_icon(painter, ic, true, icon_color);
+        }
+        "sort_desc" => {
+            draw_sort_direction_icon(painter, ic, false, icon_color);
+        }
+        "sort_flip" => {
+            // Up & down opposite arrows
+            painter.line_segment([ic + egui::vec2(-2.5, 3.5), ic + egui::vec2(-2.5, -3.5)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(-4.5, -1.5), ic + egui::vec2(-2.5, -3.5)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(-0.5, -1.5), ic + egui::vec2(-2.5, -3.5)], Stroke::new(1.3, icon_color));
+
+            painter.line_segment([ic + egui::vec2(2.5, -3.5), ic + egui::vec2(2.5, 3.5)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(0.5, 1.5), ic + egui::vec2(2.5, 3.5)], Stroke::new(1.3, icon_color));
+            painter.line_segment([ic + egui::vec2(4.5, 1.5), ic + egui::vec2(2.5, 3.5)], Stroke::new(1.3, icon_color));
         }
         _ => {}
     }
@@ -609,17 +857,248 @@ pub fn render_context_menu_item(
         text_color,
     );
 
-    // Shortcut
+    // Shortcut or submenu indicator
     if let Some(sc) = shortcut {
-        painter.text(
-            egui::pos2(rect.right() - 8.0, rect.center().y),
-            egui::Align2::RIGHT_CENTER,
-            sc,
-            egui::FontId::proportional(11.0),
-            Color32::from_gray(120),
-        );
+        if sc == "▶" {
+            let ac = egui::pos2(rect.right() - 12.0, rect.center().y);
+            let arrow_color = if resp.hovered() {
+                Color32::from_gray(220)
+            } else {
+                Color32::from_gray(145)
+            };
+            let p1 = ac + egui::vec2(-2.5, -4.0);
+            let p2 = ac + egui::vec2(-2.5, 4.0);
+            let p3 = ac + egui::vec2(2.5, 0.0);
+            painter.add(egui::Shape::convex_polygon(
+                vec![p1, p2, p3],
+                arrow_color,
+                Stroke::NONE,
+            ));
+        } else {
+            painter.text(
+                egui::pos2(rect.right() - 8.0, rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                sc,
+                egui::FontId::proportional(11.0),
+                Color32::from_gray(120),
+            );
+        }
     }
 
     resp
+}
+
+pub fn draw_star_icon(
+    painter: &Painter,
+    center: Pos2,
+    outer_r: f32,
+    inner_r: f32,
+    fill: Option<Color32>,
+    stroke: Stroke,
+) {
+    let mut pts = Vec::with_capacity(10);
+    for i in 0..10 {
+        let angle = -std::f32::consts::FRAC_PI_2 + (i as f32) * std::f32::consts::PI / 5.0;
+        let r = if i % 2 == 0 { outer_r } else { inner_r };
+        pts.push(egui::pos2(
+            center.x + r * angle.cos(),
+            center.y + r * angle.sin(),
+        ));
+    }
+    if let Some(fill_color) = fill {
+        for i in 0..10 {
+            let a = pts[i];
+            let b = pts[(i + 1) % 10];
+            painter.add(egui::Shape::convex_polygon(
+                vec![center, a, b],
+                fill_color,
+                Stroke::NONE,
+            ));
+        }
+    }
+    painter.add(egui::Shape::closed_line(pts, stroke));
+}
+
+pub fn draw_sort_criterion_icon(painter: &Painter, center: Pos2, sort_by: SortBy, color: Color32) {
+    match sort_by {
+        SortBy::Name => {
+            // Crisp stylized "A" + horizontal lines
+            let ax = center.x - 2.5;
+            let top = egui::pos2(ax, center.y - 4.5);
+            let bl = egui::pos2(ax - 3.2, center.y + 4.5);
+            let br = egui::pos2(ax + 3.2, center.y + 4.5);
+            painter.line_segment([bl, top], Stroke::new(1.4, color));
+            painter.line_segment([top, br], Stroke::new(1.4, color));
+            painter.line_segment(
+                [egui::pos2(ax - 1.9, center.y + 1.5), egui::pos2(ax + 1.9, center.y + 1.5)],
+                Stroke::new(1.2, color),
+            );
+            // Small lines on the right
+            painter.line_segment([egui::pos2(center.x + 2.5, center.y - 3.0), egui::pos2(center.x + 6.0, center.y - 3.0)], Stroke::new(1.3, color));
+            painter.line_segment([egui::pos2(center.x + 2.5, center.y + 0.5), egui::pos2(center.x + 6.0, center.y + 0.5)], Stroke::new(1.3, color));
+            painter.line_segment([egui::pos2(center.x + 2.5, center.y + 4.0), egui::pos2(center.x + 5.0, center.y + 4.0)], Stroke::new(1.3, color));
+        }
+        SortBy::Date => {
+            // Calendar icon with rings & grid dots
+            let cal = Rect::from_center_size(center + egui::vec2(0.0, 0.8), egui::vec2(10.5, 9.5));
+            painter.rect_stroke(cal, 1.5, Stroke::new(1.2, color), egui::StrokeKind::Inside);
+            // Header divider
+            painter.line_segment(
+                [egui::pos2(cal.left(), cal.top() + 3.0), egui::pos2(cal.right(), cal.top() + 3.0)],
+                Stroke::new(1.1, color),
+            );
+            // Two top calendar pins
+            painter.line_segment(
+                [egui::pos2(cal.left() + 2.8, cal.top() - 1.8), egui::pos2(cal.left() + 2.8, cal.top() + 0.8)],
+                Stroke::new(1.3, color),
+            );
+            painter.line_segment(
+                [egui::pos2(cal.right() - 2.8, cal.top() - 1.8), egui::pos2(cal.right() - 2.8, cal.top() + 0.8)],
+                Stroke::new(1.3, color),
+            );
+            // Tiny date squares inside
+            for dx in [-2.2, 0.0, 2.2] {
+                painter.circle_filled(egui::pos2(center.x + dx, cal.bottom() - 2.8), 0.9, color);
+            }
+        }
+        SortBy::Size => {
+            // 3 vertical size bars (small, medium, tall)
+            let bottom = center.y + 4.8;
+            let bar_w = 2.4;
+            let b1 = Rect::from_min_max(egui::pos2(center.x - 5.2, bottom - 4.0), egui::pos2(center.x - 5.2 + bar_w, bottom));
+            let b2 = Rect::from_min_max(egui::pos2(center.x - 1.2, bottom - 7.0), egui::pos2(center.x - 1.2 + bar_w, bottom));
+            let b3 = Rect::from_min_max(egui::pos2(center.x + 2.8, bottom - 10.0), egui::pos2(center.x + 2.8 + bar_w, bottom));
+            painter.rect_filled(b1, 0.8, color);
+            painter.rect_filled(b2, 0.8, color);
+            painter.rect_filled(b3, 0.8, color);
+        }
+        SortBy::Type => {
+            // Mini document with folded corner & horizontal detail line
+            let doc = Rect::from_center_size(center, egui::vec2(8.5, 10.5));
+            painter.rect_stroke(doc, 1.2, Stroke::new(1.2, color), egui::StrokeKind::Inside);
+            painter.line_segment(
+                [egui::pos2(doc.right() - 3.0, doc.top()), egui::pos2(doc.right() - 3.0, doc.top() + 3.0)],
+                Stroke::new(1.0, color),
+            );
+            painter.line_segment(
+                [egui::pos2(doc.right() - 3.0, doc.top() + 3.0), egui::pos2(doc.right(), doc.top() + 3.0)],
+                Stroke::new(1.0, color),
+            );
+            painter.line_segment(
+                [egui::pos2(doc.left() + 2.0, center.y + 1.2), egui::pos2(doc.right() - 2.0, center.y + 1.2)],
+                Stroke::new(1.2, color),
+            );
+            painter.line_segment(
+                [egui::pos2(doc.left() + 2.0, center.y + 3.4), egui::pos2(doc.right() - 3.2, center.y + 3.4)],
+                Stroke::new(1.2, color),
+            );
+        }
+    }
+}
+
+pub fn draw_sort_direction_icon(painter: &Painter, center: Pos2, ascending: bool, color: Color32) {
+    let ax = center.x - 3.0;
+    if ascending {
+        // Up arrow
+        painter.line_segment([egui::pos2(ax, center.y + 4.2), egui::pos2(ax, center.y - 4.2)], Stroke::new(1.4, color));
+        painter.line_segment([egui::pos2(ax - 2.4, center.y - 1.6), egui::pos2(ax, center.y - 4.2)], Stroke::new(1.4, color));
+        painter.line_segment([egui::pos2(ax + 2.4, center.y - 1.6), egui::pos2(ax, center.y - 4.2)], Stroke::new(1.4, color));
+        // Short-to-long bars
+        let bx = center.x + 1.2;
+        painter.line_segment([egui::pos2(bx, center.y - 3.2), egui::pos2(bx + 2.6, center.y - 3.2)], Stroke::new(1.3, color));
+        painter.line_segment([egui::pos2(bx, center.y), egui::pos2(bx + 4.2, center.y)], Stroke::new(1.3, color));
+        painter.line_segment([egui::pos2(bx, center.y + 3.2), egui::pos2(bx + 5.8, center.y + 3.2)], Stroke::new(1.3, color));
+    } else {
+        // Down arrow
+        painter.line_segment([egui::pos2(ax, center.y - 4.2), egui::pos2(ax, center.y + 4.2)], Stroke::new(1.4, color));
+        painter.line_segment([egui::pos2(ax - 2.4, center.y + 1.6), egui::pos2(ax, center.y + 4.2)], Stroke::new(1.4, color));
+        painter.line_segment([egui::pos2(ax + 2.4, center.y + 1.6), egui::pos2(ax, center.y + 4.2)], Stroke::new(1.4, color));
+        // Long-to-short bars
+        let bx = center.x + 1.2;
+        painter.line_segment([egui::pos2(bx, center.y - 3.2), egui::pos2(bx + 5.8, center.y - 3.2)], Stroke::new(1.3, color));
+        painter.line_segment([egui::pos2(bx, center.y), egui::pos2(bx + 4.2, center.y)], Stroke::new(1.3, color));
+        painter.line_segment([egui::pos2(bx, center.y + 3.2), egui::pos2(bx + 2.6, center.y + 3.2)], Stroke::new(1.3, color));
+    }
+}
+
+pub fn draw_small_arrow(painter: &Painter, center: Pos2, up: bool, color: Color32) {
+    if up {
+        painter.line_segment([egui::pos2(center.x, center.y + 3.5), egui::pos2(center.x, center.y - 3.5)], Stroke::new(1.5, color));
+        painter.line_segment([egui::pos2(center.x - 2.5, center.y - 1.0), egui::pos2(center.x, center.y - 3.5)], Stroke::new(1.5, color));
+        painter.line_segment([egui::pos2(center.x + 2.5, center.y - 1.0), egui::pos2(center.x, center.y - 3.5)], Stroke::new(1.5, color));
+    } else {
+        painter.line_segment([egui::pos2(center.x, center.y - 3.5), egui::pos2(center.x, center.y + 3.5)], Stroke::new(1.5, color));
+        painter.line_segment([egui::pos2(center.x - 2.5, center.y + 1.0), egui::pos2(center.x, center.y + 3.5)], Stroke::new(1.5, color));
+        painter.line_segment([egui::pos2(center.x + 2.5, center.y + 1.0), egui::pos2(center.x, center.y + 3.5)], Stroke::new(1.5, color));
+    }
+}
+
+/// Draws a Windows OneDrive / Google Drive style status badge at `center` with `radius`:
+/// - `CloudOnly`: sky-blue cloud icon (online-only, not on PC)
+/// - `LocalCached`: green outlined circle with checkmark (downloaded locally)
+/// - `AlwaysLocal`: solid green circle with white checkmark (pinned always on device)
+pub fn draw_cloud_status_badge(
+    painter: &Painter,
+    center: Pos2,
+    radius: f32,
+    status: crate::fs::cloud::CloudStatus,
+    with_backdrop: bool,
+) {
+    use crate::fs::cloud::CloudStatus;
+
+    match status {
+        CloudStatus::None => {}
+        CloudStatus::CloudOnly => {
+            if with_backdrop {
+                painter.circle_filled(center, radius + 1.5, Color32::from_rgba_unmultiplied(18, 22, 30, 225));
+                painter.circle_stroke(center, radius + 1.5, Stroke::new(0.8, Color32::from_white_alpha(35)));
+            }
+            let s = radius / 6.5;
+            let c_col = Color32::from_rgb(95, 195, 255);
+            painter.circle_filled(center + egui::vec2(-2.6 * s, 0.4 * s), 2.7 * s, c_col);
+            painter.circle_filled(center + egui::vec2(0.2 * s, -1.2 * s), 3.3 * s, c_col);
+            painter.circle_filled(center + egui::vec2(3.1 * s, 0.6 * s), 2.3 * s, c_col);
+            painter.rect_filled(
+                Rect::from_min_max(
+                    center + egui::vec2(-3.8 * s, 0.3 * s),
+                    center + egui::vec2(4.1 * s, 2.9 * s),
+                ),
+                1.2 * s,
+                c_col,
+            );
+        }
+        CloudStatus::LocalCached => {
+            if with_backdrop {
+                painter.circle_filled(center, radius + 0.5, Color32::from_rgba_unmultiplied(18, 22, 30, 225));
+            }
+            let g_col = Color32::from_rgb(95, 205, 120);
+            painter.circle_stroke(center, radius * 0.88, Stroke::new(1.3, g_col));
+            let s = radius / 6.5;
+            painter.line_segment(
+                [center + egui::vec2(-2.4 * s, 0.2 * s), center + egui::vec2(-0.5 * s, 2.2 * s)],
+                Stroke::new(1.4, g_col),
+            );
+            painter.line_segment(
+                [center + egui::vec2(-0.5 * s, 2.2 * s), center + egui::vec2(2.8 * s, -2.0 * s)],
+                Stroke::new(1.4, g_col),
+            );
+        }
+        CloudStatus::AlwaysLocal => {
+            if with_backdrop {
+                painter.circle_filled(center, radius + 0.8, Color32::from_rgba_unmultiplied(18, 22, 30, 225));
+            }
+            let g_col = Color32::from_rgb(65, 185, 95);
+            painter.circle_filled(center, radius * 0.9, g_col);
+            let s = radius / 6.5;
+            painter.line_segment(
+                [center + egui::vec2(-2.4 * s, 0.2 * s), center + egui::vec2(-0.5 * s, 2.2 * s)],
+                Stroke::new(1.5, Color32::WHITE),
+            );
+            painter.line_segment(
+                [center + egui::vec2(-0.5 * s, 2.2 * s), center + egui::vec2(2.8 * s, -2.0 * s)],
+                Stroke::new(1.5, Color32::WHITE),
+            );
+        }
+    }
 }
 

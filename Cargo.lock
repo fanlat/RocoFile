@@ -3382,14 +3382,17 @@ dependencies = [
  "dirs",
  "eframe",
  "egui",
+ "egui-winit",
  "egui_extras",
  "image",
  "notify",
  "quick-xml 0.42.0",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "tobj",
  "trash",
+ "wayland-client",
  "zip",
 ]
 

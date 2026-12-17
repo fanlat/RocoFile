@@ -26,6 +26,16 @@ impl DirWatcher {
             return;
         }
 
+        // GVfs FUSE mounts (Google Drive, OneDrive, SMB, etc.) do not support inotify
+        // and watching them can block or stall the GVfs daemon.
+        if path.to_string_lossy().contains("/gvfs/") {
+            let (_tx, rx) = channel();
+            self.rx = rx;
+            self._watcher = None;
+            self.current_watched = Some(path.to_path_buf());
+            return;
+        }
+
         let (tx, rx) = channel();
         self.rx = rx;
         self.current_watched = Some(path.to_path_buf());

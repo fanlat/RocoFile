@@ -4,8 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "wayland", "x11", "wgpu", "accesskit"] }
+eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "wgpu", "accesskit"] }
 egui = "0.37.0"
+egui-winit = { version = "0.37.0", default-features = false, features = ["arboard"] }
 egui_extras = { version = "0.37.0", features = ["image", "all_loaders"] }
 image = { version = "0.25", features = ["png", "jpeg", "webp", "bmp", "gif", "ico"] }
 dirs = "7.0"
@@ -17,3 +18,8 @@ quick-xml = "0.42"
 tobj = "4.0"
 notify = "8.2.2"
 trash = "5.3.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["wayland", "x11"] }
+raw-window-handle = "0.6.2"
+wayland-client = { version = "0.31.15", features = ["system"] }
